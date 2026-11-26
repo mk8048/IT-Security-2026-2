@@ -4,6 +4,7 @@ import os
 import re
 from http import HTTPStatus
 
+import events
 from audit import audit
 
 TARGET = os.environ.get("GATEWAY_TARGET", "web")
@@ -15,6 +16,9 @@ LIMIT = 1024 * 1024
 RESPONSE_LIMIT = 4 * LIMIT
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
        "te", "trailer", "transfer-encoding", "upgrade"}
+
+# 보안 이벤트 저장소(/data/events.sqlite3) 테이블 준비. WAF 탐지·전환 기록은 7단계에서 연결한다.
+events.init()
 
 
 def filtered(headers):

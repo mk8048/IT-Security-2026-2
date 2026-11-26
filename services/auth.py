@@ -10,6 +10,7 @@ from flask import (Blueprint, abort, g, make_response, redirect,
                    render_template, request)
 
 import db
+from audit import emit
 
 auth_bp = Blueprint("auth", __name__)
 
@@ -117,12 +118,20 @@ def login():
     try:
         user = conn.execute(query).fetchone()
     except sqlite3.Error as e:
+        # 로그인 이벤트: 입력 아이디만 남긴다 (쿼리에는 비밀번호가 들어 있어 기록하지 않는다)
+        emit("login_attempt", account=username, summary=username, auth_result="error", status=500)
         # [의도적 취약점] DB 에러와 쿼리를 그대로 노출 (error-based 실습용)
         return render_template("login.html", error=f"DB error: {e}\n{query}"), 500
 
     if user is None:
+        emit("login_attempt", account=username, summary=username, auth_result="fail", status=401)
         return render_template("login.html",
                                error="아이디 또는 비밀번호가 올바르지 않습니다."), 401
+
+    # 입력한 아이디 원문과 실제로 로그인된 계정이 다르면 SQL Injection 우회의 흔적이다 (예: admin'-- → admin)
+    emit("login_attempt", account=username, summary=username, auth_result="success", status=302,
+         user_id=user["id"], role=user["role"],
+         result="ok" if username == user["username"] else "account_mismatch")
 
     # 세션 발급: 원본 토큰은 쿠키에만, DB에는 해시만 저장
     token = secrets.token_urlsafe(32)

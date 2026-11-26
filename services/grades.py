@@ -2,6 +2,7 @@ import sqlite3
 
 from flask import Blueprint, abort, g, redirect, render_template, request
 
+from audit import emit
 from auth import client_ip, get_db, role_required
 
 grades_bp = Blueprint("grades", __name__)
@@ -96,6 +97,7 @@ def update_grade(grade_id):
 
         # 실제로 바뀐 모든 행을 이력에 기록 (주입으로 여러 행이 바뀌어도 남도록)
         after = _snapshot(conn)
+        changed = []
         for gid, new_score in after.items():
             if before.get(gid) != new_score:
                 conn.execute(
@@ -104,10 +106,24 @@ def update_grade(grade_id):
                        VALUES (?, ?, ?, ?, ?)""",
                     (gid, g.user["id"], before.get(gid), new_score, client_ip()),
                 )
+                changed.append((gid, before.get(gid), new_score))
         conn.commit()
     except sqlite3.Error as e:
         conn.rollback()
+        # 성적 변경 실패 이벤트: 입력한 점수 값만 요약해 남긴다
+        emit("grade_changed", target=f"grade:{grade_id}", summary=score, result="error",
+             status=500, user_id=g.user["id"], role=g.user["role"])
         # [의도적 취약점] 에러와 쿼리 노출
         return f"DB error: {e}\n{sql}", 500
+
+    # 성적 변경 이벤트: 커밋된 변경만 행마다 남긴다 (대상은 학생 아이디/과목 코드)
+    for gid, old_score, new_score in changed:
+        row = conn.execute(
+            """SELECT u.username, c.code FROM grades gr
+               JOIN users u ON u.id = gr.student_id JOIN courses c ON c.id = gr.course_id
+               WHERE gr.id = ?""", (gid,)).fetchone()
+        label = f"{row['username']}/{row['code']}" if row else f"grade:{gid}"
+        emit("grade_changed", target=label, old_value=old_score, new_value=new_score,
+             summary=score, result="success", status=302, user_id=g.user["id"], role=g.user["role"])
 
     return redirect(f"/courses/{target['course_id']}/grades")
