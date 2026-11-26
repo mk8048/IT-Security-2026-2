@@ -14,7 +14,8 @@
   {% endfor %}
 </table>
 
-{% if g.user.role in ('professor', 'admin') %}
+{# 허니팟은 자료 업로드를 받지 않는다 #}
+{% if g.user.role in ('professor', 'admin') and not is_honeypot %}
 <h3>자료 등록</h3>
 <form method="post" action="/files" enctype="multipart/form-data">
   <input type="file" name="file" required><br>
@@ -22,6 +23,7 @@
   <button>등록</button>
 </form>
 {% endif %}
+{% if not is_honeypot %}
 <details>
   <summary>Path Traversal·업로드 취약점 재현 가이드</summary>
   <h4>Path Traversal</h4>
@@ -31,5 +33,6 @@
   <p>교수 계정으로 <code>xss.html</code> 파일을 업로드하고 내용에 아래 스크립트 입력.</p>
   <pre>&lt;script&gt;alert('해킹되었습니다')&lt;/script&gt;</pre>
 </details>
+{% endif %}
 <p><a href="/board">게시판</a></p>
 {% endblock %}

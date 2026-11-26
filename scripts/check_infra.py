@@ -32,11 +32,16 @@ print("PASS configuration, sole published port, non-root apps and writable stora
 
 token = "infra-secret-" + uuid.uuid4().hex
 conn = http.client.HTTPConnection(host, 8080, timeout=10)
-conn.request("GET", "/?password=" + token, headers={"X-Forwarded-For": "203.0.113.99",
+# 로그인 없이 200 HTML을 돌려주는 /login으로 경로·서비스 식별을 확인한다.
+# (`/`는 앱 개발 이후 비로그인 요청을 /login으로 302 리다이렉트하므로 검사 대상으로 쓸 수 없다)
+# 위조한 X-Forwarded-For·X-Request-ID와 쿼리·Authorization·Cookie의 비밀 값은
+# 아래 로그 검사에서 무시·미기록되는지 확인하는 용도다.
+conn.request("GET", "/login?password=" + token, headers={"X-Forwarded-For": "203.0.113.99",
              "X-Request-ID": "spoofed-id", "Authorization": "Bearer " + token, "Cookie": "session=" + token})
 response = conn.getresponse()
 request_id = response.getheader("X-Request-ID")
 assert response.status == 200 and response.getheader("Content-Type").startswith("text/html")
+# base.html의 <body data-service="{{ service }}">로 정상 앱(web)이 응답했는지 식별한다.
 assert b'data-service="web"' in response.read()
 assert request_id and len(request_id) == 32 and request_id != "spoofed-id"
 conn.close()

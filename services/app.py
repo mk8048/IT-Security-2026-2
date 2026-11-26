@@ -1,7 +1,7 @@
 import os
 import sqlite3
 
-from flask import Flask, jsonify, render_template, request, g, redirect
+from flask import Flask, jsonify, render_template, request, g, redirect, abort
 from audit import audit
 from auth import auth_bp
 from grades import grades_bp
@@ -52,3 +52,22 @@ def health():
         return jsonify(service=SERVICE, status="ready")
     except (sqlite3.Error, AssertionError, OSError):
         return jsonify(service=SERVICE, status="unavailable"), 503
+
+HONEYPOT_DISABLED = {"auth.signup","files.file_upload"}
+
+@app.before_request
+def block_honeypot_features():
+    if SERVICE != "honeypot":
+        return
+    if request.endpoint in HONEYPOT_DISABLED:
+        abort(404)
+    if request.endpoint == "board.board_write" and request.method == "POST" \
+        and request.files.get("file") and request.files["file"].filename:
+        abort(404)
+
+# 모든 템플릿에서 서비스 구분값을 쓸 수 있게 한다.
+#   service: <body data-service>로 점검 스크립트가 web/honeypot을 식별하는 값
+#   is_honeypot: 허니팟에서 실습 계정 표·재현 가이드·업로드 화면을 숨기는 데 사용
+@app.context_processor
+def inject_service():
+    return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot"}

@@ -6,13 +6,18 @@
 <form method="post" action="/board/write" enctype="multipart/form-data">
   <input name="title" placeholder="제목" size="40" value="{{ title or '' }}"><br>
   <textarea name="content" rows="8" cols="60" placeholder="내용">{{ content or '' }}</textarea><br>
+  {# 허니팟은 첨부 업로드를 받지 않는다 #}
+  {% if not is_honeypot %}
   <label>첨부파일 (선택): <input type="file" name="file"></label><br>
+  {% endif %}
   <button>등록</button>
   <a href="/board">취소</a>
 </form>
+{% if not is_honeypot %}
 <details>
   <summary>저장형 XSS 재현 가이드</summary>
   <p>본문에 아래 값을 입력하고 저장한 뒤 게시글을 다시 열람.</p>
   <pre>&lt;script&gt;alert('해킹되었습니다')&lt;/script&gt;</pre>
 </details>
+{% endif %}
 {% endblock %}

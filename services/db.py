@@ -101,21 +101,27 @@ def connect(timeout=2):
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
+SEED_PASSWORDS = {
+    "web": {"admin":"admin-pass", "prof1":"prof-pass", "stu1":"stu1-pass", "stu2":"stu2-pass"},
+    "honeypot":{"admin":"admin1234", "prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
+}
 
-def seed(conn):
+def seed(conn, service):
     """더미 계정과 데이터를 최초 1회만 삽입한다. 모든 값은 가상의 실습 데이터이다."""
     if conn.execute("SELECT 1 FROM users").fetchone():
         return
+
+    pw_map = SEED_PASSWORDS[service]
     users = [
-        ("admin", "admin-pass", "관리자", "admin"),
-        ("prof1", "prof-pass", "김교수", "professor"),
-        ("stu1", "stu1-pass", "학생A", "student"),
-        ("stu2", "stu2-pass", "학생B", "student"),
+        ("admin", "관리자", "admin"),
+        ("prof1", "김교수", "professor"),
+        ("stu1", "학생A", "student"),
+        ("stu2", "학생B", "student"),
     ]
-    for username, pw, name, role in users:
+    for username, name, role in users:
         conn.execute(
             "INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)",
-            (username, pw, name, role),
+            (username, pw_map[username], name, role),
         )
     uid = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
 
@@ -163,7 +169,7 @@ def init_db(service):
         conn.executescript(SCHEMA)
         if not conn.execute("SELECT 1 FROM infrastructure").fetchone():
             conn.execute("INSERT INTO infrastructure VALUES (?)", (service,))
-        seed(conn)
+        seed(conn,service)
     seed_files()
 
 

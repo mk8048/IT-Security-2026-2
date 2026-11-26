@@ -9,6 +9,8 @@
   <input id="password" name="password" type="password" placeholder="비밀번호"><br>
   <button type="submit">로그인</button>
 </form>
+{# 허니팟에서는 정상 서비스 계정 표·가입·DB 초기화·재현 가이드를 숨긴다 (정상 계정 노출·실습 환경 노출 방지) #}
+{% if not is_honeypot %}
 <details>
   <summary>실습용 계정</summary>
   <table border="1">
@@ -37,4 +39,5 @@
   <h4>SQL 오류 및 쿼리 노출</h4>
   <p>아이디에 <code>'</code>, 비밀번호에 <code>x</code>를 입력한 뒤 로그인.</p>
 </details>
+{% endif %}
 {% endblock %}
