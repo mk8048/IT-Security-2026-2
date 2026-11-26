@@ -178,12 +178,16 @@ def record(event_type, *, environ, service, source_ip=None, now=None, **fields):
     return event
 
 
-def record_attack(environ, *, rule_id, attack_type, account=None, summary=None, now=None):
-    """WAF 탐지 1건을 기록하고 정책에 따른 조치를 돌려준다 (gateway 전용).
+def record_attack(environ, *, rule_id, attack_type, account=None, summary=None, now=None,
+                  divertible=True):
+    """WAF 차단 모드의 탐지 1건을 기록하고 정책에 따른 조치를 돌려준다 (gateway 전용).
 
     같은 source_ip·account·rule_id의 WINDOW_SECONDS 안 탐지 횟수(이번 건 포함)를 센다.
-    DIVERT_THRESHOLD 미만이면 "blocked", 이상이면 "diverted"이며, 전환 시 diversions에 IP를 등록하고
-    honeypot_diverted 이벤트도 남긴다. 기록과 집계는 한 트랜잭션이라 워커 간 경쟁에도 횟수가 어긋나지 않는다.
+    횟수에는 실제로 조치한 탐지(blocked·diverted)만 넣는다. monitor 모드 기록은 세지 않는다.
+    전환 대상 규칙(divertible)이면 DIVERT_THRESHOLD 미만은 "blocked", 이상은 "diverted"이며,
+    전환 시 diversions에 IP를 등록하고 honeypot_diverted 이벤트도 남긴다.
+    일반 규칙(divertible=False)은 횟수와 관계없이 항상 "blocked"이다.
+    기록과 집계는 한 트랜잭션이라 워커 간 경쟁에도 횟수가 어긋나지 않는다.
     반환값: (횟수, 조치)
     """
     now = time.time() if now is None else now
@@ -195,10 +199,10 @@ def record_attack(environ, *, rule_id, attack_type, account=None, summary=None, 
         conn.execute("BEGIN IMMEDIATE")
         count = conn.execute(
             "SELECT COUNT(*) FROM events WHERE event_type = 'attack_detected' AND source_ip = ? "
-            "AND account IS ? AND rule_id = ? AND ts > ?",
+            "AND account IS ? AND rule_id = ? AND ts > ? AND action IN ('blocked', 'diverted')",
             (event["source_ip"], event["account"], rule_id, now - WINDOW_SECONDS),
         ).fetchone()[0] + 1
-        event["action"] = "diverted" if count >= DIVERT_THRESHOLD else "blocked"
+        event["action"] = "diverted" if divertible and count >= DIVERT_THRESHOLD else "blocked"
         _insert(conn, event)
         diverted = None
         if event["action"] == "diverted":

@@ -45,6 +45,7 @@ services:
     command: [gunicorn, --bind=172.29.240.3:8000, --workers=2, --timeout=20, --no-control-socket, --forwarded-allow-ips=, gateway:app]
     environment:
       GATEWAY_TARGET: ${GATEWAY_TARGET:-web}
+      WAF_MODE: ${WAF_MODE:-monitor}
     volumes: [gateway-data:/data]
     networks:
       frontnet: {ipv4_address: 172.29.240.3}

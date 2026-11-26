@@ -12,7 +12,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from services import events
+import events
 
 ENV = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_REQUEST_ID": "a" * 32,
        "REQUEST_METHOD": "POST", "PATH_INFO": "/login",

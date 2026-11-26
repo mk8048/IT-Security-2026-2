@@ -13,14 +13,14 @@ import sqlite3
 import tempfile
 import unittest
 
-from services import db, events
+import db, events
 
 TMP = tempfile.mkdtemp(dir="/tmp")
 os.makedirs(TMP + "/files")
 db.DB_PATH, db.FILES_DIR, events.DB_PATH = TMP + "/app.sqlite3", TMP + "/files", TMP + "/events.sqlite3"
 
 with contextlib.redirect_stdout(io.StringIO()):
-    from services import app as appmod  # noqa: E402  (경로를 바꾼 뒤에 불러와야 임시 DB에 시드된다)
+    import app as appmod  # noqa: E402  (경로를 바꾼 뒤에 불러와야 임시 DB에 시드된다)
 
 SERVICE = os.environ["SERVICE_NAME"]
 GATEWAY = os.environ["TRUSTED_GATEWAY"]
