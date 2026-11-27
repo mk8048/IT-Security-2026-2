@@ -4,20 +4,26 @@
 <h2>글쓰기</h2>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" action="/board/write" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input name="title" placeholder="제목" size="40" value="{{ title or '' }}"><br>
   <textarea name="content" rows="8" cols="60" placeholder="내용">{{ content or '' }}</textarea><br>
   {# 허니팟은 첨부 업로드를 받지 않는다 #}
   {% if not is_honeypot %}
-  <label>첨부파일 (선택): <input type="file" name="file"></label><br>
+  <label>첨부파일 (선택, TXT·PDF·PNG·JPEG) <input type="file" name="file" accept=".txt,.pdf,.png,.jpg,.jpeg"></label><br>
   {% endif %}
   <button>등록</button>
   <a href="/board">취소</a>
 </form>
 {% if not is_honeypot %}
 <details>
-  <summary>저장형 XSS 재현 가이드</summary>
-  <p>본문에 아래 값을 입력하고 저장한 뒤 게시글을 다시 열람.</p>
-  <pre>&lt;script&gt;alert('해킹되었습니다')&lt;/script&gt;</pre>
+  <summary>저장형 XSS</summary>
+  <p><strong>패치 전</strong> 본문에 <code>&lt;script&gt;alert('해킹되었습니다')&lt;/script&gt;</code>를 저장한 뒤 게시글을 열면 <code>post.content|safe</code> 출력 때문에 브라우저에서 스크립트가 실행됐습니다.</p>
+  <p><strong>패치 후</strong> 본문을 일반 Jinja 출력으로 렌더링해 태그를 HTML로 해석하지 않고 글자로 표시합니다. 첨부파일 링크는 본문과 별도 데이터로 생성합니다.</p>
+  <ol>
+    <li>본문에 <code>&lt;b&gt;표시 테스트&lt;/b&gt;</code>를 입력하고 글을 등록합니다.</li>
+    <li>등록한 글을 열어 꺾쇠와 태그 이름까지 텍스트로 보이는지 확인합니다.</li>
+    <li>파일을 첨부했다면 본문 아래 첨부 링크에서 다운로드가 되는지 확인합니다.</li>
+  </ol>
 </details>
 {% endif %}
 {% endblock %}

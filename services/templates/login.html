@@ -5,24 +5,24 @@
 {% if error %}<pre style="color:#b00020">{{ error }}</pre>{% endif %}
 {% if message %}<p style="color:#176b35">{{ message }}</p>{% endif %}
 <form method="post" action="/login">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input id="username" name="username" placeholder="아이디"><br>
   <input id="password" name="password" type="password" placeholder="비밀번호"><br>
   <button type="submit">로그인</button>
 </form>
-{# 허니팟에서는 정상 서비스 계정 표·가입·DB 초기화·재현 가이드를 숨긴다 (정상 계정 노출·실습 환경 노출 방지) #}
 {% if not is_honeypot %}
 <script>
   function fillLogin(username, password) {
-    document.getElementById('username').value = username;
-    document.getElementById('password').value = password;
+    document.getElementById("username").value = username;
+    document.getElementById("password").value = password;
   }
 </script>
 <p><a href="/signup">회원가입</a></p>
-<hr>
-<h3>실습 DB 복구</h3>
-<a href="/db/reset">DB 초기화 화면 열기</a>
+{% if demo_reset_enabled %}
+<p><a href="/db/reset">시연용 DB 초기화</a> <small>관리자 로그인과 CSRF 확인 필요</small></p>
+{% endif %}
 <details>
-  <summary>취약점 재현 가이드</summary>
+  <summary>SQL Injection 인증 우회 · SQL 오류 및 쿼리 노출</summary>
   <h4>실습용 계정</h4>
   <table border="1">
     <tr><th>아이디</th><th>비밀번호</th><th>역할</th></tr>
@@ -31,11 +31,13 @@
     <tr><td><button type="button" onclick="fillLogin('stu1', 'stu1-pass')">stu1</button></td><td>stu1-pass</td><td>학생</td></tr>
     <tr><td><button type="button" onclick="fillLogin('stu2', 'stu2-pass')">stu2</button></td><td>stu2-pass</td><td>학생</td></tr>
   </table>
-  <small>모두 시연 전용 가상 계정입니다.</small>
-  <h4>SQL Injection 인증 우회</h4>
-  <p>아이디에 <code>admin'--</code>, 비밀번호에 임의 값을 입력한 뒤 로그인.</p>
-  <h4>SQL 오류 및 쿼리 노출</h4>
-  <p>아이디에 <code>'</code>, 비밀번호에 <code>x</code>를 입력한 뒤 로그인.</p>
+  <small>모두 시연 전용 가상 계정입니다. 아이디 버튼으로 입력란 자동 채움.</small>
+  <p><strong>패치 전</strong> <code>WHERE username='입력값' AND password='입력값'</code>처럼 아이디와 비밀번호를 SQL 문자열에 직접 넣었습니다. 그래서 아이디에 <code>admin'--</code>을 넣으면 비밀번호 조건이 주석 처리되어 관리자 로그인이 가능했고, 아이디에 작은따옴표 하나를 넣으면 DB 오류와 전체 쿼리가 화면에 노출됐습니다. 비밀번호도 평문으로 저장했습니다.</p>
+  <p><strong>패치 후</strong> <code>WHERE username = ?</code>와 바인딩된 값으로 조회하고 <code>check_password_hash()</code>로 해시를 검증합니다. 오류 응답은 일반 문구만 반환하며, 로그인 폼은 CSRF 토큰도 검사합니다.</p>
+  <ol>
+    <li>VM에서 WAF를 끈 상태로 팀의 가상 계정과 틀린 비밀번호를 입력해 로그인 실패 메시지를 확인합니다.</li>
+    <li>같은 계정의 올바른 비밀번호를 입력해 홈으로 이동하는지 확인합니다.</li>
+  </ol>
 </details>
 {% endif %}
 {% endblock %}

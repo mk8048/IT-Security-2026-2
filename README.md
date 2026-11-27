@@ -11,13 +11,7 @@
 - [VM 이전 가이드](docs/vm-migration-guide.md)
 - [새 VM의 에이전트용 인계](handoff.md)
 
-새 VM에서는 운영 문서에 따라 Docker·Tailscale·호스트 진입 제한을 준비한 뒤 실행합니다.
-
-```sh
-cp .env.example .env
-# .env의 HOST_BIND_IP를 확인합니다. 기본값은 127.0.0.1입니다.
-sudo docker compose up -d --build --wait --wait-timeout 120
-```
+패치 브랜치에서는 정상 앱과 허니팟에 서로 다른 이미지를 사용합니다. 새 VM에서는 운영 문서에 따라 Docker·Tailscale을 준비한 뒤, [패치 기동 및 시연 가이드](docs/patch-demo-guide.md)의 1·2단계에서 패치 이미지 빌드, 기준 태그의 허니팟 이미지 빌드, Compose 기동을 순서대로 진행합니다. [패치 내용과 회귀 검사 결과](docs/patch-results.md)
 
 DB·파일은 Docker 볼륨에 저장됩니다. `.env`와 실행 데이터는 Git에 포함하지 않으며 VM 이전 시 별도 백업·복원이 필요합니다.
 

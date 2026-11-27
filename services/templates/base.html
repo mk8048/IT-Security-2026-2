@@ -9,16 +9,19 @@
     nav a, nav span { color: #fff; text-decoration: none; }
     nav .spacer { flex: 1; }
     nav form { margin: 0; }
+    .csrf-token { margin: 12px 20px; overflow-wrap: anywhere; }
     main { max-width: 800px; margin: 24px auto; background: #fff; padding: 24px; border-radius: 6px; }
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; }
     th { background: #eef1f5; }
     .error { color: #b00020; white-space: pre-wrap; }
+    .post-content { white-space: pre-wrap; overflow-wrap: anywhere; }
     input, textarea { margin: 4px 0; }
   </style>
 </head>
 <body data-service="{{ service }}">
 {% if g.user %}
+{% set logout_csrf = csrf_token() %}
 <nav>
   <a href="/">홈</a>
   {% if g.user.role == 'student' %}
@@ -30,8 +33,14 @@
   <a href="/files">자료실</a>
   <span class="spacer"></span>
   <span>{{ g.user.name }} ({{ g.user.role }})</span>
-  <form method="post" action="/logout"><button>로그아웃</button></form>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{ logout_csrf }}">
+    <button>로그아웃</button>
+  </form>
 </nav>
+{% if logout_csrf %}
+<p class="csrf-token"><strong>CSRF 토큰 발급됨</strong> <code>{{ logout_csrf }}</code></p>
+{% endif %}
 {% endif %}
 <main>
   {% block content %}{% endblock %}

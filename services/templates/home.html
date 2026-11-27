@@ -9,5 +9,8 @@
   {% endif %}
   <li><a href="/board">게시판</a></li>
   <li><a href="/files">자료실</a></li>
+  {% if g.user.role == 'admin' and demo_reset_enabled %}
+    <li><a href="/db/reset">실습 DB 초기화</a></li>
+  {% endif %}
 </ul>
 {% endblock %}

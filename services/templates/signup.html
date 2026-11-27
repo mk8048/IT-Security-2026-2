@@ -4,6 +4,7 @@
 <h2>회원가입 (학생)</h2>
 {% if error %}<pre style="color:#b00020">{{ error }}</pre>{% endif %}
 <form method="post" action="/signup">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input name="username" placeholder="아이디 (영문·숫자·_ 3~20자)" required><br>
   <input name="password" type="password" placeholder="비밀번호 (4자 이상)" required><br>
   <input name="name" placeholder="이름" required><br>

@@ -4,7 +4,13 @@
 의도적으로 취약한 쿼리(또는 매개변수화된 수정 쿼리)는 이 모듈이 아니라
 각 기능 코드에 작성한다.
 """
+import re
+import secrets
 import sqlite3
+from contextlib import closing
+from urllib.parse import quote, unquote
+
+from werkzeug.security import generate_password_hash
 
 DB_PATH = "/data/app.sqlite3"
 FILES_DIR = "/files"
@@ -17,7 +23,7 @@ CREATE TABLE IF NOT EXISTS infrastructure (
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     username      TEXT NOT NULL UNIQUE,
-    password      TEXT NOT NULL,   -- 취약 버전은 평문 저장, 패치 시 해시로 변경
+    password      TEXT NOT NULL,
     name          TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('student', 'professor', 'admin')),
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -58,6 +64,17 @@ CREATE TABLE IF NOT EXISTS posts (
     title         TEXT NOT NULL,
     content       TEXT NOT NULL, 
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS post_attachments (
+    post_id       INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+    filename      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_post_attachments_filename ON post_attachments(filename);
+
+CREATE TABLE IF NOT EXISTS app_secrets (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    csrf_key      TEXT NOT NULL
 );
 
 -- 세션 토큰은 해시값만 저장한다(원본 토큰은 보관하지 않음).
@@ -106,6 +123,18 @@ SEED_PASSWORDS = {
     "honeypot":{"admin":"admin1234", "prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
 }
 
+SEED_NOTICE = "중간고사 일정 안내입니다."
+SYLLABUS = "syllabus.txt"
+LEGACY_ATTACHMENT_SEPARATOR = "<br><br>첨부파일: "
+LEGACY_ATTACHMENT = re.compile(r'<a href="/files/download\?name=([^"]+)">([^<]+)</a>')
+
+
+def valid_filename(name):
+    return (bool(name) and name not in {".", ".."}
+            and len(name.encode()) <= 255
+            and not re.search(r"[\x00-\x1f\x7f/\\]", name))
+
+
 def seed(conn, service):
     """더미 계정과 데이터를 최초 1회만 삽입한다. 모든 값은 가상의 실습 데이터이다."""
     if conn.execute("SELECT 1 FROM users").fetchone():
@@ -121,7 +150,7 @@ def seed(conn, service):
     for username, name, role in users:
         conn.execute(
             "INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)",
-            (username, pw_map[username], name, role),
+            (username, generate_password_hash(pw_map[username]), name, role),
         )
     uid = {r["username"]: r["id"] for r in conn.execute("SELECT id, username FROM users")}
 
@@ -138,17 +167,17 @@ def seed(conn, service):
             "VALUES (?, ?, NULL, ?)", (cur.lastrowid, uid["prof1"], score))
 
     conn.execute("INSERT INTO files (filename, description, uploaded_by) VALUES (?, ?, ?)",
-                 ("syllabus.txt", "강의계획서", uid["prof1"]))
-    conn.execute("INSERT INTO posts (author_id, title, content) VALUES (?, ?, ?)",
-             (uid["prof1"], "공지",
-              '중간고사 일정 안내입니다.<br>'
-              '<a href="/files/download?name=syllabus.txt">강의계획서 다운로드</a>'))
+                 (SYLLABUS, "강의계획서", uid["prof1"]))
+    notice = conn.execute("INSERT INTO posts (author_id, title, content) VALUES (?, ?, ?)",
+                          (uid["prof1"], "공지", SEED_NOTICE))
+    conn.execute("INSERT INTO post_attachments (post_id, filename) VALUES (?, ?)",
+                 (notice.lastrowid, SYLLABUS))
 
 
 # files 테이블 시드와 짝을 이루는 실습용 파일 (파일명 -> 내용). 모두 가상의 더미 내용이다.
 SEED_FILES = {
-    "syllabus.txt": "정보보호 및 보안 강의계획서 (실습용 더미 파일)\n"
-                    "- 과목코드: SEC101\n- 중간고사 일정은 게시판 공지를 참고하세요.\n",
+    SYLLABUS: "정보보호 및 보안 강의계획서 (실습용 더미 파일)\n"
+              "- 과목코드: SEC101\n- 중간고사 일정은 게시판 공지를 참고하세요.\n",
 }
 
 
@@ -163,28 +192,64 @@ def seed_files():
             pass
 
 
+def _upgrade(conn):
+    if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
+        return
+    for user in conn.execute("SELECT id, password FROM users").fetchall():
+        conn.execute("UPDATE users SET password = ? WHERE id = ?",
+                     (generate_password_hash(user["password"]), user["id"]))
+    # 패치 전에 발급된 세션 행은 보존하되 새 인증을 거치게 한다.
+    conn.execute("""UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = 'patch_upgrade'
+                    WHERE revoked_at IS NULL""")
+
+    old_notice = (f'{SEED_NOTICE}<br>'
+                  f'<a href="/files/download?name={SYLLABUS}">강의계획서 다운로드</a>')
+    for post in conn.execute("SELECT id, content FROM posts").fetchall():
+        whole = post["content"]
+        if whole == old_notice:
+            content, filename = SEED_NOTICE, SYLLABUS
+        else:
+            content, separator, markup = whole.rpartition(LEGACY_ATTACHMENT_SEPARATOR)
+            match = LEGACY_ATTACHMENT.fullmatch(markup) if separator else None
+            if not match:
+                continue
+            filename = unquote(match[1])
+            if not valid_filename(filename) or match[2] != filename or quote(filename) != match[1]:
+                continue
+        # 과거 앱이 덧붙인 링크만 추출하고 나머지 본문은 텍스트로 유지한다.
+        conn.execute("INSERT INTO post_attachments (post_id, filename) VALUES (?, ?)",
+                     (post["id"], filename))
+        conn.execute("UPDATE posts SET content = ? WHERE id = ?", (content, post["id"]))
+    conn.execute("PRAGMA user_version = 1")
+
+
 def init_db(service):
-    """테이블을 만들고 초기 데이터를 넣는다. 서비스 시작 시마다 호출해도 안전하다."""
-    with connect() as conn:
-        conn.executescript(SCHEMA)
-        if not conn.execute("SELECT 1 FROM infrastructure").fetchone():
+    """스키마와 시드를 준비하고 볼륨에 저장된 앱 비밀키를 반환한다."""
+    with closing(connect(timeout=20)) as conn, conn:
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+        current = conn.execute("SELECT service FROM infrastructure").fetchone()
+        if current is None:
             conn.execute("INSERT INTO infrastructure VALUES (?)", (service,))
-        seed(conn,service)
+        elif current["service"] != service:
+            raise RuntimeError("앱과 데이터 볼륨의 서비스가 일치하지 않습니다.")
+        _upgrade(conn)
+        seed(conn, service)
+        conn.execute("INSERT OR IGNORE INTO app_secrets VALUES (1, ?)", (secrets.token_hex(32),))
+        key = conn.execute("SELECT csrf_key FROM app_secrets WHERE id = 1").fetchone()["csrf_key"]
     seed_files()
+    return key
 
 
 def reset_db(service):
-    """실습용 DB를 초기 시드 상태로 되돌린다. /files는 보존한다."""
-    with connect() as conn:
-        conn.executescript("""
-        DROP TABLE IF EXISTS ip_blocks;
-        DROP TABLE IF EXISTS sessions;
-        DROP TABLE IF EXISTS files;
-        DROP TABLE IF EXISTS posts;
-        DROP TABLE IF EXISTS grade_history;
-        DROP TABLE IF EXISTS grades;
-        DROP TABLE IF EXISTS courses;
-        DROP TABLE IF EXISTS users;
-        DROP TABLE IF EXISTS infrastructure;
-        """)
-    init_db(service)
+    """실습 데이터만 시드 상태로 되돌리고 파일과 앱 비밀키를 보존한다."""
+    with closing(connect(timeout=20)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = conn.execute("SELECT service FROM infrastructure").fetchone()
+        if current is None or current["service"] != service:
+            raise RuntimeError("앱과 데이터 볼륨의 서비스가 일치하지 않습니다.")
+        seed_files()
+        for table in ("ip_blocks", "sessions", "files", "post_attachments", "posts",
+                      "grade_history", "grades", "courses", "users"):
+            conn.execute(f"DELETE FROM {table}")
+        seed(conn, service)

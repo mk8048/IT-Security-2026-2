@@ -7,7 +7,7 @@ import subprocess
 import uuid
 
 os.chdir(Path(__file__).resolve().parents[1])
-COMPOSE = ["sudo", "-n", "docker", "compose"]
+COMPOSE = ["sudo", "-n", "docker", "compose", "-f", "compose.yaml"]
 
 
 def compose(*args, code=None):

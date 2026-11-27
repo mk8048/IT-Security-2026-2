@@ -94,8 +94,8 @@ gateway 이벤트와 앱 이벤트는 구현되어 있다(`services/events.py`, 
 
 ## 6. 검증
 
-- `docker compose exec -T gateway python < scripts/test_events.py` — 아이디 정규화, 요약 길이 제한, 1·2회차 차단·3회차 전환, 5분 시간창과 키 분리, 전환 만료,
+- `docker compose -f compose.yaml exec -T gateway python < scripts/test_events.py` — 아이디 정규화, 요약 길이 제한, 1·2회차 차단·3회차 전환, 5분 시간창과 키 분리, 전환 만료,
   로그·DB에 쿠키·토큰 미기록, 프로세스 2개 동시 기록 시 횟수 정확성.
-- `docker compose exec -T web python < scripts/test_app_events.py` (honeypot도 같은 명령) — 로그인 성공·실패·SQLi·오류, 비밀번호 미기록, 권한 거부,
-  성적 변경(단일·전체 변경·오류), 파일 다운로드, 글 작성, 허니팟 한정 행위 기록, DB 초기화 후 이벤트 유지, 금지 필드 거부, 기존 DB의 컬럼 마이그레이션.
+- `docker compose -f compose.yaml exec -T web python < scripts/test_app_events.py` (honeypot도 같은 명령) — 정상 로그인·잘못된 비밀번호, 비밀번호 미기록, 권한 거부,
+  정상 성적 변경과 패치판의 점수 범위 검증, 파일 다운로드, 글 작성, 허니팟 한정 행위 기록, DB 초기화 후 이벤트 유지, 금지 필드 거부, 기존 DB의 컬럼 마이그레이션.
 - 두 테스트 모두 실제 `/data`가 아니라 `/tmp`의 임시 DB를 쓴다.

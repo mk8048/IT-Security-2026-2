@@ -7,7 +7,7 @@
 
 ```bash
 cd /home/ubuntu/security-lab
-sudo docker compose ps
+sudo docker compose -f compose.yaml ps
 ```
 
 - **준비 완료 기준** — `nginx`, `gateway`, `web`, `honeypot` 모두 `healthy` 표시와 브라우저 준비 상태 페이지의 `"status":"ready"` 응답 확인. [준비 상태 페이지](http://100.102.19.44:8080/healthz)
@@ -19,7 +19,7 @@ sudo docker compose ps
 
    ```bash
    sudo env GATEWAY_TARGET=web WAF_MODE=block \
-     docker compose up -d --no-deps --force-recreate --wait gateway
+     docker compose -f compose.yaml up -d --no-deps --force-recreate --wait gateway
    ```
 
 2. **정상 요청** — 시연 PC의 브라우저에서 로그인 폼과 재현 가이드 표시 확인. [정상 로그인 주소](http://100.102.19.44:8080/login)
@@ -31,7 +31,7 @@ sudo docker compose ps
 **VM 터미널**에서 임시 SQLite DB를 사용하는 이벤트 저장소 테스트 실행.
 
 ```bash
-sudo docker compose exec -T gateway python < scripts/test_events.py
+sudo docker compose -f compose.yaml exec -T gateway python < scripts/test_events.py
 ```
 
 - **성공 기준** — `test_policy_blocks_twice_then_diverts`가 `ok`로 표시되고 전체 결과가 `OK`로 종료
@@ -43,7 +43,7 @@ sudo docker compose exec -T gateway python < scripts/test_events.py
 
    ```bash
    sudo env GATEWAY_TARGET=honeypot WAF_MODE=monitor \
-     docker compose up -d --no-deps --force-recreate --wait gateway
+     docker compose -f compose.yaml up -d --no-deps --force-recreate --wait gateway
    ```
 
 2. **시연 PC** — 주소창의 `?demo=…`를 제거하거나 아래 링크로 이동. 정상 화면과 같은 로그인 폼, 실습용 계정 표와 재현 가이드 숨김 확인. [허니팟 로그인 화면 확인 주소](http://100.102.19.44:8080/login)
@@ -57,8 +57,8 @@ sudo docker compose exec -T gateway python < scripts/test_events.py
 
    ```bash
    sudo env GATEWAY_TARGET=web WAF_MODE=monitor \
-     docker compose up -d --no-deps --force-recreate --wait gateway
-   sudo docker compose ps
+     docker compose -f compose.yaml up -d --no-deps --force-recreate --wait gateway
+   sudo docker compose -f compose.yaml ps
    ```
 
 2. **시연 PC** — 로그인 페이지를 다시 열고 실습용 계정 표와 재현 가이드 표시 확인. `F12` → `Elements`에서 `<body data-service="web">` 확인. [복구 확인 주소](http://100.102.19.44:8080/login)

@@ -5,7 +5,7 @@ gateway가 앱으로 전달하기 전에 요청의 경로·쿼리·폼 값·멀�
 
 - 오탐을 줄이기 위해 작은따옴표 하나만으로는 탐지하지 않는다(게시글 문장·이름의 따옴표 허용).
 - 쿠키·Authorization 등 헤더는 검사하지 않는다.
-- 비밀번호 필드에서 탐지돼도 값은 돌려주지 않는다(요약에 "password 필드"만 남김).
+- 비밀번호, CSRF 토큰, 멀티파트 탐지는 값 대신 필드 이름만 요약에 남긴다.
 규칙 목록과 검증 방법은 docs/waf.md를 따른다.
 """
 import re
@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, unquote_plus
 
 Match = namedtuple("Match", "rule_id attack_type divertible field summary account")
 
-PASSWORD_FIELDS = {"password"}
+SENSITIVE_FIELDS = {"password", "csrf_token", "multipart"}
 LOGIN_FIELDS = {"username", "password"}
 
 # 작은따옴표 뒤에 주석·결합·비교 조건 등 SQL 문법이 이어지는 경우 (예: prof1'--, ' or '1'='1)
@@ -41,7 +41,7 @@ _PATH = re.compile("|".join([
 ]))
 
 # (규칙 ID, 공격 유형, 허니팟 전환 대상 여부, 적용 조건, 패턴)
-# 전환 대상은 시나리오 ⑦의 "교수 로그인 SQL Injection 반복" 하나뿐이고, 나머지는 차단만 한다.
+# [WAF] 차단 모드에서 로그인 SQL Injection만 반복 횟수에 따라 허니팟으로 전환한다.
 RULES = [
     ("SQLI-LOGIN-001", "sql_injection", True,
      lambda method, path, field: method == "POST" and path == "/login" and field in LOGIN_FIELDS, _SQLI),
@@ -84,7 +84,7 @@ def inspect(environ, body):
     for rule_id, attack_type, divertible, applies, pattern in RULES:
         for field, value in values:
             if applies(method, path, field) and pattern.search(normalize(value)):
-                summary = "password 필드" if field in PASSWORD_FIELDS else value
+                summary = f"{field.lower()} 필드" if field.lower() in SENSITIVE_FIELDS else value
                 account = username if rule_id == "SQLI-LOGIN-001" else None
                 return Match(rule_id, attack_type, divertible, field, summary, account)
     return None

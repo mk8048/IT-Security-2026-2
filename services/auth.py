@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from flask import (Blueprint, abort, g, make_response, redirect,
-                   render_template, request)
+                   render_template, request, session)
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 from audit import emit
@@ -112,52 +113,57 @@ def login():
     password = request.form.get("password", "")
     conn = get_db()
 
-    # [의도적 취약점] SQL Injection: 문자열 이어붙이기 + 평문 비밀번호 비교
-    query = (f"SELECT id, username, role FROM users "
-             f"WHERE username='{username}' AND password='{password}'")
     try:
-        user = conn.execute(query).fetchone()
-    except sqlite3.Error as e:
-        # 로그인 이벤트: 입력 아이디만 남긴다 (쿼리에는 비밀번호가 들어 있어 기록하지 않는다)
-        emit("login_attempt", account=username, summary=username, auth_result="error", status=500)
-        # [의도적 취약점] DB 에러와 쿼리를 그대로 노출 (error-based 실습용)
-        return render_template("login.html", error=f"DB error: {e}\n{query}"), 500
+        # [패치] 아이디는 SQL 매개변수로 조회하고, 비밀번호는 저장된 해시와 대조한다.
+        user = conn.execute(
+            "SELECT id, role, password FROM users WHERE username = ?", (username,),
+        ).fetchone()
+        if user is None or len(password) > 72 or not check_password_hash(user["password"], password):
+            emit("login_attempt", account=username, auth_result="fail", status=401)
+            return render_template("login.html",
+                                   error="아이디 또는 비밀번호가 올바르지 않습니다."), 401
 
-    if user is None:
-        emit("login_attempt", account=username, summary=username, auth_result="fail", status=401)
-        return render_template("login.html",
-                               error="아이디 또는 비밀번호가 올바르지 않습니다."), 401
+        token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+        with conn:
+            previous = request.cookies.get(COOKIE_NAME)
+            if previous:
+                conn.execute(
+                    "UPDATE sessions SET revoked_at = ?, revoke_reason = 'login_replaced' "
+                    "WHERE token_hash = ? AND revoked_at IS NULL",
+                    (_now(), _hash(previous)),
+                )
+            conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, source_ip, expires_at) "
+                "VALUES (?, ?, ?, ?)",
+                (_hash(token), user["id"], client_ip(), expires),
+            )
+    except sqlite3.Error:
+        emit("login_attempt", account=username, auth_result="error", status=500)
+        return render_template("login.html", error="로그인을 완료하지 못했습니다."), 500
 
-    # 입력한 아이디 원문과 실제로 로그인된 계정이 다르면 SQL Injection 우회의 흔적이다 (예: admin'-- → admin)
-    emit("login_attempt", account=username, summary=username, auth_result="success", status=302,
-         user_id=user["id"], role=user["role"],
-         result="ok" if username == user["username"] else "account_mismatch")
-
-    # 세션 발급: 원본 토큰은 쿠키에만, DB에는 해시만 저장
-    token = secrets.token_urlsafe(32)
-    expires = (datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute(
-        "INSERT INTO sessions (token_hash, user_id, source_ip, expires_at) "
-        "VALUES (?, ?, ?, ?)",
-        (_hash(token), user["id"], client_ip(), expires),
-    )
-    conn.commit()
+    emit("login_attempt", account=username, auth_result="success", status=302,
+         user_id=user["id"], role=user["role"], result="ok")
 
     resp = make_response(redirect("/"))
+    session.pop("csrf_nonce", None)
     resp.set_cookie(COOKIE_NAME, token, httponly=True, samesite="Lax",
                     max_age=SESSION_HOURS * 3600)
     return resp
 
 
 @auth_bp.route("/db/reset", methods=["POST"])
+@role_required("admin")
 def reset_database():
     if os.environ.get("DEMO_RESET_ENABLED") != "1":
         abort(404)
     db.reset_db(os.environ["SERVICE_NAME"])
+    g.user = None
     return render_template("login.html", message="DB를 초기 시드 상태로 복구했습니다."), 200
 
 
 @auth_bp.route("/db/reset", methods=["GET"])
+@role_required("admin")
 def reset_database_confirm():
     if os.environ.get("DEMO_RESET_ENABLED") != "1":
         abort(404)
@@ -193,7 +199,7 @@ def signup():
         # 교수·관리자 계정은 시드 데이터나 관리자 기능으로만 만든다.
         conn.execute(
             "INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, 'student')",
-            (username, password, name),
+            (username, generate_password_hash(password), name),
         )
         conn.commit()
     except sqlite3.IntegrityError:
@@ -214,5 +220,6 @@ def logout():
         )
         conn.commit()
     resp = make_response(redirect("/login"))
+    session.pop("csrf_nonce", None)
     resp.delete_cookie(COOKIE_NAME)
     return resp

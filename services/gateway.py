@@ -14,7 +14,7 @@ if TARGET not in {"web", "honeypot"}:
     raise ValueError("GATEWAY_TARGET must be web or honeypot")
 # WAF 동작 모드. 요청 헤더·쿠키·쿼리로는 바꿀 수 없는 고정 설정이다.
 #   off:     검사하지 않음 (WAF를 끈 상태에서 코드 패치 효과만 검증할 때)
-#   monitor: 탐지해서 기록만 하고 통과 (시나리오 ①~⑥: 공격은 성공하고 흔적만 남음)
+#   monitor: 탐지 결과를 기록하고 통과시킨다. 이후 권한·입력 검사는 앱에서 수행한다.
 #   block:   일반 공격은 차단, 로그인 SQL Injection 반복은 3회차부터 허니팟 전환 (시나리오 ⑦ 이후)
 WAF_MODE = os.environ.get("WAF_MODE", "monitor")
 if WAF_MODE not in {"off", "monitor", "block"}:
@@ -25,6 +25,11 @@ LIMIT = 1024 * 1024
 RESPONSE_LIMIT = 4 * LIMIT
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
        "te", "trailer", "transfer-encoding", "upgrade"}
+# [허니팟] 같은 주소에서 로그인해도 세션이 섞이지 않도록 목적지별 쿠키 이름을 쓴다.
+COOKIE_NAMES = {
+    "web": {"session_token": "web_session_token", "csrf_session": "web_csrf_session"},
+    "honeypot": {"session_token": "honeypot_session_token"},
+}
 
 # 보안 이벤트 저장소(/data/events.sqlite3) 테이블 준비. WAF 탐지·차단·전환을 여기에 기록한다.
 events.init()
@@ -34,6 +39,26 @@ def filtered(headers):
     excluded = HOP | {token.strip().lower() for key, value in headers
                       if key.lower() == "connection" for token in value.split(",")}
     return [(key, value) for key, value in headers if key.lower() not in excluded]
+
+
+def request_cookie(header, target):
+    cookies = {}
+    for pair in header.split(";"):
+        name, _, value = pair.strip().partition("=")
+        if re.fullmatch(r"[A-Za-z0-9._-]+", value):
+            cookies.setdefault(name, value)
+    return "; ".join(f"{internal}={cookies[external]}"
+                     for internal, external in COOKIE_NAMES[target].items() if external in cookies)
+
+
+def response_headers(headers, target):
+    for key, value in filtered(headers):
+        if key.lower() != "set-cookie":
+            yield key, value
+            continue
+        name, sep, rest = value.partition("=")
+        if sep and name in COOKIE_NAMES[target]:
+            yield key, f"{COOKIE_NAMES[target][name]}={rest}"
 
 
 def read_body(environ):
@@ -73,27 +98,33 @@ def proxy(environ, body=None, target=None):
     length = len(body)
     headers = [(key[5:].replace("_", "-"), value) for key, value in environ.items()
                if key.startswith("HTTP_")]
-    headers = [(key, value) for key, value in filtered(headers)
-               if key.lower() not in {"host", "content-length", "forwarded", "x-real-ip"}
-               and not key.lower().startswith("x-forwarded-")
-               and key.lower() != "x-request-id"]
-    headers += [("Host", target), ("Content-Length", str(length)),
+    forwarded = []
+    for key, value in filtered(headers):
+        lower = key.lower()
+        if lower in {"host", "content-length", "forwarded", "x-real-ip", "x-request-id"} or lower.startswith("x-forwarded-"):
+            continue
+        if lower == "cookie":
+            value = request_cookie(value, target)
+            if not value:
+                continue
+        forwarded.append((key, value))
+    forwarded += [("Host", target), ("Content-Length", str(length)),
                 ("X-Forwarded-For", environ["HTTP_X_FORWARDED_FOR"]),
                 ("X-Forwarded-Proto", "http"),
                 ("X-Request-ID", environ["HTTP_X_REQUEST_ID"])]
     if environ.get("CONTENT_TYPE"):
-        headers.append(("Content-Type", environ["CONTENT_TYPE"]))
+        forwarded.append(("Content-Type", environ["CONTENT_TYPE"]))
     conn = http.client.HTTPConnection(target, 8000, timeout=5)
     try:
         conn.putrequest(environ["REQUEST_METHOD"], raw, skip_host=True, skip_accept_encoding=True)
-        for key, value in headers:
+        for key, value in forwarded:
             conn.putheader(key, value)
         conn.endheaders(body)
         response = conn.getresponse()
         data = response.read(RESPONSE_LIMIT + 1)
         if len(data) > RESPONSE_LIMIT:
             return 502, [], b"Backend response too large\n"
-        return response.status, filtered(response.getheaders()), data
+        return response.status, list(response_headers(response.getheaders(), target)), data
     except (OSError, http.client.HTTPException):
         return 502, [], b"Backend unavailable\n"
     finally:
@@ -135,13 +166,10 @@ def route(environ, body):
     if TARGET == "honeypot":
         return "honeypot"           # 점검용 전체 전환 (check_routes.sh)
     ip = environ.get("HTTP_X_FORWARDED_FOR", "")
-    try:
-        diverted = events.is_diverted(ip)
-    except sqlite3.Error:
-        diverted = False            # 전환 상태를 읽지 못하면 정상 경로로 둔다
+    diverted = events.is_diverted(ip)
     match = waf.inspect(environ, body) if WAF_MODE != "off" else None
     if diverted:
-        # 전환된 IP는 이후 요청도 허니팟으로 보낸다 (허니팟 세션이 web에서는 무효이기 때문)
+        # [허니팟] 전환이 만료될 때까지는 같은 IP의 정상 요청도 허니팟에서 처리한다.
         if match:
             _note(environ, match, "in_honeypot")
         return "honeypot"
@@ -176,14 +204,21 @@ class Gateway:
         if error:
             (status, headers, data), result = error, "rejected"
         else:
-            target = route(environ, body)
-            if target is None:
-                status, result = 403, "blocked"
-                headers = [("Content-Type", "text/html; charset=utf-8")]
-                data = BLOCK_PAGE.format(request_id=environ["HTTP_X_REQUEST_ID"]).encode()
+            try:
+                target = route(environ, body)
+            except sqlite3.Error:
+                # 격리 여부를 확인할 수 없으면 정상 앱으로 전달하지 않는다.
+                status, result = 503, "routing_unavailable"
+                headers = [("Content-Type", "text/plain")]
+                data = b"Routing unavailable\n"
             else:
-                status, headers, data = proxy(environ, body, target)
-                result = "forwarded_to_" + target if status != 502 else "backend_error"
+                if target is None:
+                    status, result = 403, "blocked"
+                    headers = [("Content-Type", "text/html; charset=utf-8")]
+                    data = BLOCK_PAGE.format(request_id=environ["HTTP_X_REQUEST_ID"]).encode()
+                else:
+                    status, headers, data = proxy(environ, body, target)
+                    result = "forwarded_to_" + target if status != 502 else "backend_error"
         headers = [(key, value) for key, value in headers if key.lower() != "x-request-id"]
         headers.append(("X-Request-ID", environ["HTTP_X_REQUEST_ID"]))
         audit("gateway", environ, status, result)

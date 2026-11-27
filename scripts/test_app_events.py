@@ -1,5 +1,5 @@
-"""Run inside each app: docker compose exec -T web python < scripts/test_app_events.py
-                         docker compose exec -T honeypot python < scripts/test_app_events.py
+"""Run inside each app: docker compose -f compose.yaml exec -T web python < scripts/test_app_events.py
+                         docker compose -f compose.yaml exec -T honeypot python < scripts/test_app_events.py
 
 앱 보안 이벤트의 기록 위치·필드·민감 정보 미기록을 검사한다.
 실제 /data·/files를 건드리지 않도록 앱을 불러오기 전에 DB·파일 경로를 /tmp(tmpfs)의 임시 경로로 바꾼다.
@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -34,6 +35,11 @@ class AppEventTest(unittest.TestCase):
         self.client = appmod.app.test_client()
 
     def call(self, method, path, **kw):
+        if method == "post" and SERVICE == "web":
+            page = self.call("get", "/login")
+            token = re.search(rb'name="csrf_token" value="([a-f0-9]+)"', page.data)
+            self.assertIsNotNone(token)
+            kw.setdefault("data", {})["csrf_token"] = token[1].decode()
         with contextlib.redirect_stdout(self.out):
             return getattr(self.client, method)(path, environ_base={"REMOTE_ADDR": GATEWAY},
                                                 headers={"X-Forwarded-For": "198.51.100.20",
@@ -53,16 +59,15 @@ class AppEventTest(unittest.TestCase):
         before = len(self.rows("login_attempt"))
         self.login("prof1", PW["prof1"])
         self.login("prof1", SECRET)                 # 실패
-        self.login("admin'--", SECRET)              # SQL Injection 우회
-        self.login("'", SECRET)                     # SQL 오류
-        ok, fail, sqli, error = self.rows("login_attempt")[before:]
+        ok, fail = self.rows("login_attempt")[before:]
         self.assertEqual((ok["auth_result"], ok["result"], ok["account"], ok["role"]),
                          ("success", "ok", "prof1", "professor"))
         self.assertEqual((ok["service"], ok["source_ip"], ok["request_id"]), (SERVICE, "198.51.100.20", "b" * 32))
-        self.assertEqual(fail["auth_result"], "fail")
-        self.assertEqual((sqli["auth_result"], sqli["result"], sqli["account"], sqli["summary"]),
-                         ("success", "account_mismatch", "admin", "admin'--"))
-        self.assertEqual(error["auth_result"], "error")
+        self.assertEqual((fail["auth_result"], fail["status"]), ("fail", 401))
+        if SERVICE == "web":
+            self.assertEqual(self.login("o'neil", SECRET).status_code, 401)
+            last = self.rows("login_attempt")[-1]
+            self.assertEqual((last["auth_result"], last["status"]), ("fail", 401))
         self.assertNoSecret()
 
     def test_access_denied(self):
@@ -74,26 +79,30 @@ class AppEventTest(unittest.TestCase):
     def test_grade_changed(self):
         self.login("prof1", PW["prof1"])
         before = len(self.rows("grade_changed"))
-        self.call("post", "/grades/2", data={"score": "80"})
-        self.call("post", "/grades/2", data={"score": "100 WHERE 1=1 --"})   # 전체 변경
-        self.call("post", "/grades/2", data={"score": "x"})                 # SQL 오류
-        new = self.rows("grade_changed")[before:]
-        self.assertEqual((new[0]["target"], new[0]["old_value"], new[0]["new_value"]), ("stu2/SEC101", "72", "80"))
-        self.assertEqual(sorted(r["target"] for r in new[1:3]), ["stu1/SEC101", "stu2/SEC101"])
-        self.assertEqual((new[3]["result"], new[3]["target"]), ("error", "grade:2"))
-        self.assertEqual(len(new), 4)
-        db.reset_db(SERVICE)    # 다른 검사가 시드 점수를 쓰도록 되돌린다
+        with contextlib.closing(db.connect()) as conn:
+            grade = conn.execute(
+                "SELECT grades.id FROM grades JOIN users ON users.id = grades.student_id WHERE users.username = ?",
+                ("stu2",),
+            ).fetchone()[0]
+        path = f"/grades/{grade}"
+        self.assertEqual(self.call("post", path, data={"score": "80"}).status_code, 302)
+        if SERVICE == "web":
+            self.assertEqual(self.call("post", path, data={"score": "101"}).status_code, 400)
+        change, = self.rows("grade_changed")[before:]
+        self.assertEqual((change["target"], change["old_value"], change["new_value"]), ("stu2/SEC101", "72", "80"))
 
     def test_file_downloaded_and_post_created(self):
         self.login("stu2", PW["stu2"])
-        # 임시 파일 경로(/tmp/.../files) 기준으로 /etc/passwd에 닿도록 ../를 충분히 붙인다
-        traversal = "../../../../etc/passwd"
-        for name in ("syllabus.txt", traversal, "nope.txt"):
-            self.call("get", "/files/download", query_string={"name": name})
-        results = [(r["summary"], r["result"]) for r in self.rows("file_downloaded")[-3:]]
-        self.assertEqual(results, [("syllabus.txt", "success"), (traversal, "success"),
-                                   ("nope.txt", "not_found")])
-        self.call("post", "/board/write", data={"title": "이의 신청", "content": "<script>x</script>" + "y" * 300})
+        for name, status in (("syllabus.txt", 200), ("nope.txt", 404)):
+            with self.call("get", "/files/download", query_string={"name": name}) as response:
+                self.assertEqual(response.status_code, status)
+        results = [(r["summary"], r["result"]) for r in self.rows("file_downloaded")[-2:]]
+        self.assertEqual(results, [("syllabus.txt", "success"), ("nope.txt", "not_found")])
+        if SERVICE == "web":
+            self.assertEqual(self.call("get", "/files/download", query_string={"name": "notes/week1.txt"}).status_code, 400)
+            last = self.rows("file_downloaded")[-1]
+            self.assertEqual((last["status"], last["result"]), (400, "bad_request"))
+        self.call("post", "/board/write", data={"title": "이의 신청", "content": "y" * 300})
         post = self.rows("post_created")[-1]
         self.assertTrue(post["target"].startswith("post:"))
         self.assertEqual(len(post["summary"]), events.SUMMARY_LIMIT)

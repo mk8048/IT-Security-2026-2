@@ -1,27 +1,26 @@
+import hmac
 import os
+import secrets
 import sqlite3
+from contextlib import closing
 
-from flask import Flask, jsonify, render_template, request, g, redirect, abort
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session
+import db
 import events
 from audit import audit, emit
-from auth import auth_bp
+from auth import COOKIE_NAME, auth_bp
 from grades import grades_bp
 from board import board_bp
 from files import files_bp
-from db import init_db
-
-SERVICE = os.environ["SERVICE_NAME"] 
+SERVICE = os.environ["SERVICE_NAME"]
 TRUSTED_GATEWAY = os.environ["TRUSTED_GATEWAY"]
-DB = "/data/app.sqlite3"
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
-init_db(SERVICE)
+app.config["SESSION_COOKIE_NAME"] = "csrf_session"
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.secret_key = db.init_db(SERVICE)
 # 이 서비스 볼륨의 보안 이벤트 DB(/data/events.sqlite3) 준비. 앱 DB와 별도 파일이라 DB 초기화 후에도 남는다.
 events.init()
-app.register_blueprint(auth_bp)
-app.register_blueprint(grades_bp)
-app.register_blueprint(board_bp)
-app.register_blueprint(files_bp)
 
 @app.before_request
 def trust_proxy():
@@ -31,9 +30,38 @@ def trust_proxy():
         return jsonify(error="untrusted_proxy"), 403
 
 
+def _csrf_digest(nonce):
+    token = request.cookies.get(COOKIE_NAME, "")
+    return hmac.digest(app.secret_key.encode(), f"{nonce}:{token}".encode(), "sha256").hex()
+
+
+def csrf_token():
+    nonce = session.get("csrf_nonce")
+    if nonce is None:
+        nonce = session["csrf_nonce"] = secrets.token_urlsafe(32)
+    return _csrf_digest(nonce)
+
+
+@app.before_request
+def validate_csrf():
+    # [패치] 상태 변경 요청은 폼 토큰이 현재 세션에서 만든 값과 일치해야 처리한다.
+    if request.endpoint is not None and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        nonce = session.get("csrf_nonce")
+        supplied = request.form.get("csrf_token", "")
+        if not nonce or not hmac.compare_digest(supplied.encode(), _csrf_digest(nonce).encode()):
+            abort(403, "폼을 새로 열고 다시 제출해 주세요.")
+
+
+app.register_blueprint(auth_bp)
+app.register_blueprint(grades_bp)
+app.register_blueprint(board_bp)
+app.register_blueprint(files_bp)
+
+
 @app.after_request
 def log_response(response):
     if request.remote_addr == TRUSTED_GATEWAY:
+        response.headers["Cache-Control"] = "no-store"
         audit(SERVICE, request.environ, response.status_code, "served")
         record_security_events(response)
     return response
@@ -70,12 +98,13 @@ def record_security_events(response):
              result=DOWNLOAD_RESULT.get(status, "other"), **who)
 
     # 게시글 작성: 본문 요약을 남긴다 (시나리오 ③ 저장형 XSS 증거)
-    if endpoint == "board.board_write" and request.method == "POST" and status == 302:
-        post_id = response.headers.get("Location", "").rsplit("/", 1)[-1]
+    location = response.headers.get("Location", "")
+    if endpoint == "board.board_write" and status == 302 and location.startswith("/board/"):
+        post_id = location.rsplit("/", 1)[-1]
         emit("post_created", target=f"post:{post_id}", summary=request.form.get("content", ""),
              status=status, result="success", **who)
 
-    # 허니팟 행위: 전환된 공격자의 모든 요청을 반복 요청 분석용으로 남긴다
+    # [허니팟] 전환 후의 요청을 honeypot_activity로 기록해 같은 IP의 후속 행동을 확인한다.
     if SERVICE == "honeypot" and endpoint != "health":
         pick = HONEYPOT_SUMMARY.get(endpoint)
         emit("honeypot_activity", action=endpoint or "unknown", summary=pick() if pick else None,
@@ -92,12 +121,14 @@ def index():
 @app.get("/healthz")
 def health():
     try:
-        with sqlite3.connect(DB, timeout=2) as db:
-            assert db.execute("SELECT service FROM infrastructure").fetchone()[0] == SERVICE
-        if not all(os.access(path, os.W_OK) for path in ("/data", "/files")):
+        with closing(db.connect()) as conn:
+            current = conn.execute("SELECT service FROM infrastructure").fetchone()
+            if current is None or current["service"] != SERVICE:
+                raise OSError("app storage does not match this service")
+        if not all(os.access(path, os.W_OK) for path in (os.path.dirname(db.DB_PATH), db.FILES_DIR)):
             raise OSError("storage unavailable")
         return jsonify(service=SERVICE, status="ready")
-    except (sqlite3.Error, AssertionError, OSError):
+    except (sqlite3.Error, OSError):
         return jsonify(service=SERVICE, status="unavailable"), 503
 
 HONEYPOT_DISABLED = {"auth.signup","files.file_upload"}
@@ -117,4 +148,5 @@ def block_honeypot_features():
 #   is_honeypot: 허니팟에서 실습 계정 표·재현 가이드·업로드 화면을 숨기는 데 사용
 @app.context_processor
 def inject_service():
-    return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot"}
+    return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot",
+            "csrf_token": csrf_token, "demo_reset_enabled": os.environ.get("DEMO_RESET_ENABLED") == "1"}

@@ -4,8 +4,10 @@
 <h2>{{ post.title }}</h2>
 <p>{{ post.author }} · {{ post.created_at }}</p>
 <hr>
-{# [의도적 취약점] 저장형 XSS: 본문을 이스케이프 없이 출력 #}
-<div>{{ post.content|safe }}</div>
+{# [패치] 저장형 XSS 방지. Jinja가 본문의 HTML 태그를 텍스트로 표시한다. #}<div class="post-content">{{ post.content }}</div>
+{% if post.filename %}
+<p>첨부파일 <a href="{{ url_for('files.file_download', name=post.filename) }}">{{ post.filename }}</a></p>
+{% endif %}
 <hr>
 <a href="/board">목록</a>
 {% endblock %}
