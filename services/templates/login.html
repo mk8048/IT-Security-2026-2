@@ -19,7 +19,7 @@
 </script>
 <p><a href="/signup">회원가입</a></p>
 {% if demo_reset_enabled %}
-<p><a href="/db/reset">시연용 DB 초기화</a> <small>관리자 로그인과 CSRF 확인 필요</small></p>
+<p><a href="/db/reset">시연용 DB 초기화</a> <small>시연 플래그가 켜진 경우 로그인 없이 사용 가능</small></p>
 {% endif %}
 <details>
   <summary>SQL Injection 인증 우회 · SQL 오류 및 쿼리 노출</summary>

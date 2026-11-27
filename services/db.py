@@ -58,6 +58,19 @@ CREATE TABLE IF NOT EXISTS grade_history (
 );
 CREATE INDEX IF NOT EXISTS idx_grade_history_grade ON grade_history(grade_id);
 
+CREATE TABLE IF NOT EXISTS grade_correction_requests (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    grade_id      INTEGER NOT NULL REFERENCES grades(id),
+    requested_by  INTEGER NOT NULL REFERENCES users(id),
+    requested_score INTEGER NOT NULL CHECK (requested_score BETWEEN 0 AND 100),
+    reason        TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')) DEFAULT 'pending',
+    reviewed_by   INTEGER REFERENCES users(id),
+    reviewed_at   TEXT,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_grade_correction_status ON grade_correction_requests(status);
+
 CREATE TABLE IF NOT EXISTS posts (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     author_id     INTEGER NOT NULL REFERENCES users(id),
@@ -249,7 +262,7 @@ def reset_db(service):
         if current is None or current["service"] != service:
             raise RuntimeError("앱과 데이터 볼륨의 서비스가 일치하지 않습니다.")
         seed_files()
-        for table in ("ip_blocks", "sessions", "files", "post_attachments", "posts",
+        for table in ("ip_blocks", "sessions", "grade_correction_requests", "files", "post_attachments", "posts",
                       "grade_history", "grades", "courses", "users"):
             conn.execute(f"DELETE FROM {table}")
         seed(conn, service)

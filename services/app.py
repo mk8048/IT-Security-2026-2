@@ -8,7 +8,7 @@ from flask import Flask, abort, g, jsonify, redirect, render_template, request, 
 import db
 import events
 from audit import audit, emit
-from auth import COOKIE_NAME, auth_bp
+from auth import COOKIE_NAME, auth_bp, is_ip_blocked
 from grades import grades_bp
 from board import board_bp
 from files import files_bp
@@ -28,6 +28,8 @@ def trust_proxy():
         if request.path == "/healthz" and request.remote_addr == "127.0.0.1":
             return None
         return jsonify(error="untrusted_proxy"), 403
+    if request.path != "/healthz" and is_ip_blocked(request.headers.get("X-Forwarded-For", "")):
+        return jsonify(error="ip_blocked"), 403
 
 
 def _csrf_digest(nonce):
@@ -130,6 +132,34 @@ def health():
         return jsonify(service=SERVICE, status="ready")
     except (sqlite3.Error, OSError):
         return jsonify(service=SERVICE, status="unavailable"), 503
+
+
+@app.get("/admin/events")
+def admin_events():
+    """관리자만 자기 서비스의 감사 이벤트를 최신순으로 조회한다."""
+    if g.user is None or g.user["role"] not in ("professor", "admin"):
+        abort(403)
+    event_type = request.args.get("event_type", "").strip()[:40]
+    source_ip = request.args.get("source_ip", "").strip()[:64]
+    clauses, params = [], []
+    if event_type:
+        clauses.append("event_type = ?")
+        params.append(event_type)
+    if source_ip:
+        clauses.append("source_ip = ?")
+        params.append(source_ip)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with closing(events.connect()) as conn:
+        rows = conn.execute(
+            "SELECT timestamp, service, event_type, source_ip, method, path, account, "
+            "rule_id, attack_type, action, summary, status, result, user_id, role, target "
+            f"FROM events{where} ORDER BY id DESC LIMIT 100", params
+        ).fetchall()
+        types = [row[0] for row in conn.execute(
+            "SELECT DISTINCT event_type FROM events ORDER BY event_type LIMIT 100"
+        )]
+    return render_template("admin_events.html", rows=rows, event_types=types,
+                           selected_type=event_type, selected_ip=source_ip)
 
 HONEYPOT_DISABLED = {"auth.signup","files.file_upload"}
 

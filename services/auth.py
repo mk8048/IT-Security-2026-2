@@ -80,6 +80,14 @@ def load_user():
         ).fetchall()
 
 
+def is_ip_blocked(ip):
+    row = get_db().execute(
+        "SELECT 1 FROM ip_blocks WHERE ip = ? AND released_at IS NULL",
+        (ip,),
+    ).fetchone()
+    return row is not None
+
+
 # ---------- 데코레이터 ----------
 def login_required(view):
     @wraps(view)
@@ -111,6 +119,9 @@ def login():
 
     username = request.form.get("username", "")
     password = request.form.get("password", "")
+    if is_ip_blocked(client_ip()):
+        emit("access_denied", status=403, result="ip_blocked")
+        return render_template("login.html", error="접속이 차단된 출발지입니다."), 403
     conn = get_db()
 
     try:
@@ -153,7 +164,6 @@ def login():
 
 
 @auth_bp.route("/db/reset", methods=["POST"])
-@role_required("admin")
 def reset_database():
     if os.environ.get("DEMO_RESET_ENABLED") != "1":
         abort(404)
@@ -163,11 +173,98 @@ def reset_database():
 
 
 @auth_bp.route("/db/reset", methods=["GET"])
-@role_required("admin")
 def reset_database_confirm():
     if os.environ.get("DEMO_RESET_ENABLED") != "1":
         abort(404)
     return render_template("reset_confirm.html")
+
+
+@auth_bp.get("/admin/security")
+@role_required("professor", "admin")
+def security_console():
+    conn = get_db()
+    return render_template(
+        "security_console.html",
+        sessions=conn.execute(
+            "SELECT s.id, u.username, u.name, s.source_ip, s.created_at, s.expires_at "
+            "FROM sessions s JOIN users u ON u.id = s.user_id "
+            "WHERE s.revoked_at IS NULL ORDER BY s.created_at DESC"
+        ).fetchall(),
+        grades=conn.execute(
+            "SELECT gr.id, u.username, c.code, gr.score "
+            "FROM grades gr JOIN users u ON u.id = gr.student_id "
+            "JOIN courses c ON c.id = gr.course_id ORDER BY gr.id"
+        ).fetchall(),
+        grade_history=conn.execute(
+            "SELECT h.changed_at, s.username AS student, c.code, h.old_score, h.new_score, "
+            "COALESCE(changer.username, '알 수 없음') AS changed_by, h.source_ip "
+            "FROM grade_history h JOIN grades gr ON gr.id = h.grade_id "
+            "JOIN users s ON s.id = gr.student_id JOIN courses c ON c.id = gr.course_id "
+            "LEFT JOIN users changer ON changer.id = h.changed_by "
+            "ORDER BY h.id DESC LIMIT 100"
+        ).fetchall(),
+        blocks=conn.execute("SELECT ip, reason, blocked_at, released_at FROM ip_blocks WHERE released_at IS NULL ORDER BY blocked_at DESC").fetchall(),
+    )
+
+
+@auth_bp.post("/admin/sessions/<int:session_id>/revoke")
+@role_required("professor", "admin")
+def revoke_session(session_id):
+    conn = get_db()
+    with conn:
+        changed = conn.execute(
+            "UPDATE sessions SET revoked_at=datetime('now'), revoked_by=?, revoke_reason='admin_response' "
+            "WHERE id=? AND revoked_at IS NULL", (g.user["id"], session_id)
+        ).rowcount
+    emit("session_revoked", target=f"session:{session_id}", result="success" if changed else "not_found", status=302,
+         user_id=g.user["id"], role=g.user["role"])
+    return redirect("/admin/security")
+
+
+@auth_bp.post("/admin/grades/<int:grade_id>/restore")
+@role_required("professor", "admin")
+def restore_grade(grade_id):
+    conn = get_db()
+    baseline = conn.execute(
+        "SELECT new_score FROM grade_history WHERE grade_id=? ORDER BY id LIMIT 1", (grade_id,)
+    ).fetchone()
+    current = conn.execute("SELECT score FROM grades WHERE id=?", (grade_id,)).fetchone()
+    if baseline is None or current is None:
+        abort(404)
+    with conn:
+        conn.execute("UPDATE grades SET score=?, updated_at=datetime('now') WHERE id=?", (baseline["new_score"], grade_id))
+        conn.execute(
+            "INSERT INTO grade_history (grade_id, changed_by, old_score, new_score, source_ip) VALUES (?, ?, ?, ?, ?)",
+            (grade_id, g.user["id"], current["score"], baseline["new_score"], client_ip()),
+        )
+    emit("grade_restored", target=f"grade:{grade_id}", old_value=current["score"], new_value=baseline["new_score"],
+         result="success", status=302, user_id=g.user["id"], role=g.user["role"])
+    return redirect("/admin/security")
+
+
+@auth_bp.post("/admin/ip-blocks")
+@role_required("professor", "admin")
+def block_ip():
+    ip = request.form.get("ip", "").strip()
+    reason = request.form.get("reason", "admin_response").strip()[:100]
+    if not re.fullmatch(r"[0-9A-Fa-f:.]{3,45}", ip):
+        abort(400, "IP 주소가 올바르지 않습니다.")
+    with get_db():
+        get_db().execute("INSERT INTO ip_blocks (ip, reason, blocked_by) VALUES (?, ?, ?)", (ip, reason, g.user["id"]))
+    emit("ip_blocked", target=ip, summary=reason, result="success", status=302,
+         user_id=g.user["id"], role=g.user["role"])
+    return redirect("/admin/security")
+
+
+@auth_bp.post("/admin/ip-blocks/<path:ip>/release")
+@role_required("professor", "admin")
+def release_ip(ip):
+    with get_db():
+        changed = get_db().execute("UPDATE ip_blocks SET released_at=datetime('now'), released_by=? WHERE ip=? AND released_at IS NULL",
+                                   (g.user["id"], ip)).rowcount
+    emit("ip_unblocked", target=ip, result="success" if changed else "not_found", status=302,
+         user_id=g.user["id"], role=g.user["role"])
+    return redirect("/admin/security")
 
 
 # ---------- 회원가입 ----------

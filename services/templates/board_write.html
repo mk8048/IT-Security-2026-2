@@ -17,7 +17,10 @@
 {% if not is_honeypot %}
 <details>
   <summary>저장형 XSS</summary>
-  <p><strong>패치 전</strong> 본문에 <code>&lt;script&gt;alert('해킹되었습니다')&lt;/script&gt;</code>를 저장한 뒤 게시글을 열면 <code>post.content|safe</code> 출력 때문에 브라우저에서 스크립트가 실행됐습니다.</p>
+  <p><strong>패치 전</strong> 게시글 본문을 HTML로 출력해, 글을 열면 본문에 포함된 스크립트가 브라우저에서 실행됐습니다.</p>
+  <p>취약 버전의 이의 신청 글에 아래 코드를 입력.</p>
+  <pre>&lt;script&gt;alert(`[보안 시연] 교수님은 이의 신청 글을 열기만 했습니다.\n그 순간, 학생이 글에 넣어 둔 코드가 교수님의 브라우저에서 실행됐습니다.\n이로 인해 성적 정보가 유출되거나 교수님 모르게 성적이 변경될 수 있습니다.`)&lt;/script&gt;</pre>
+  <button type="button" onclick="alert('[보안 시연] 교수님은 이의 신청 글을 열기만 했습니다.\n그 순간, 학생이 글에 넣어 둔 코드가 교수님의 브라우저에서 실행됐습니다.\n이로 인해 성적 정보가 유출되거나 교수님 모르게 성적이 변경될 수 있습니다.')">시연 경고창 미리보기</button>
   <p><strong>패치 후</strong> 본문을 일반 Jinja 출력으로 렌더링해 태그를 HTML로 해석하지 않고 글자로 표시합니다. 첨부파일 링크는 본문과 별도 데이터로 생성합니다.</p>
   <ol>
     <li>본문에 <code>&lt;b&gt;표시 테스트&lt;/b&gt;</code>를 입력하고 글을 등록합니다.</li>

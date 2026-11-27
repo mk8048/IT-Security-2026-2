@@ -29,8 +29,12 @@
   {% elif g.user.role == 'professor' %}
       <a href="/courses">성적관리</a>
   {% endif %}
+  {% if g.user.role in ('professor', 'admin') %}
+      <a href="/admin/security">보안 대응</a>
+  {% endif %}
   <a href="/board">게시판</a>
   <a href="/files">자료실</a>
+  {% if g.user.role in ('professor', 'admin') %}<a href="/admin/events">보안 이벤트</a><a href="/admin/grade-corrections">정정 요청</a>{% endif %}
   <span class="spacer"></span>
   <span>{{ g.user.name }} ({{ g.user.role }})</span>
   <form method="post" action="/logout">

@@ -328,17 +328,17 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.query("SELECT COUNT(*) FROM posts")[0][0], before)
 
-    def test_demo_reset_requires_flag_and_admin(self):
+    def test_demo_reset_requires_flag_and_csrf(self):
         with patch.dict(os.environ, DEMO_RESET_ENABLED="1"):
-            self.assertEqual(self.call("GET", "/db/reset").status_code, 302)
-            self.assertEqual(self.login("stu2").status_code, 302)
-            denied = self.post("/db/reset", "/board/write")
-            self.assertEqual(denied.status_code, 403)
-            self.assertEqual(self.login("admin").status_code, 302)
-            highest_user_id = self.query("SELECT MAX(id) FROM users")[0][0]
-            self.assertEqual(self.post("/db/reset", "/db/reset").status_code, 200)
-            lowest_new_id = self.query("SELECT MIN(id) FROM users")[0][0]
-            self.assertGreater(lowest_new_id, highest_user_id)
+            confirm = self.call("GET", "/db/reset")
+            self.assertEqual(confirm.status_code, 200)
+            parser = FormTokenParser()
+            parser.feed(confirm.get_data(as_text=True))
+            with contextlib.closing(db.connect()) as conn, conn:
+                conn.execute("UPDATE grades SET score = 100")
+            self.assertEqual(self.call("POST", "/db/reset", data={"csrf_token": parser.token}).status_code, 200)
+            scores = self.query("SELECT username, score FROM grades JOIN users ON student_id = users.id")
+            self.assertEqual(dict(scores), {"stu1": 85, "stu2": 72})
 
         self.assertEqual(self.login("admin").status_code, 302)
         self.assertEqual(self.call("GET", "/db/reset").status_code, 404)

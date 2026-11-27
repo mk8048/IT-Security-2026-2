@@ -1,0 +1,4 @@
+services:
+  web:
+    image: security-lab-python:no-patch-web
+    pull_policy: never

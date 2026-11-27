@@ -14,6 +14,7 @@ gateway 이벤트와 앱 이벤트는 구현되어 있다(`services/events.py`, 
 - **앱(web·honeypot)은 gateway로 이벤트를 보내지 않는다.** 앱→gateway 접속은 격리상 막혀 있어야 하며(`check_infra.py`가 허니팟에서 검사), 수신 경로를 만들면 이벤트 위조 통로가 된다.
   각 서비스는 **자기 볼륨의 `/data/events.sqlite3`**와 stdout에 남긴다. 여러 서비스의 이벤트를 모아 보는 방법은 8단계에서 gateway→앱 방향으로 설계한다.
 - 앱 이벤트 DB는 앱 DB(`app.sqlite3`)와 다른 파일이라 **시연용 DB 초기화(`reset_db`)를 해도 이벤트가 남는다.**
+- 관리자 대응 이벤트는 정상 앱의 관리자 화면에서 조회하며, gateway 이벤트는 gateway 로그와 별도 저장소에 남는다.
 - **한계:** 앱 이벤트 DB는 앱의 `/data`에 있어 취약 버전에서는 Path Traversal(읽기)과 업로드 경로 이탈(쓰기)로 읽거나 덮어쓸 수 있다.
   gateway 이벤트는 앱에서 닿지 않는다. 분석 시 앱 이벤트는 변조 가능성이 있다는 점을 고려한다.
 
@@ -50,7 +51,7 @@ gateway 이벤트와 앱 이벤트는 구현되어 있다(`services/events.py`, 
 | `file_downloaded` | 앱 | 구현됨 |
 | `post_created` | 앱 | 구현됨 |
 | `honeypot_activity` | 허니팟 | 구현됨 |
-| `session_revoked`, `grade_restored`, `ip_blocked`, `ip_unblocked` | 앱 | 이름만 예약 |
+| `session_revoked`, `grade_restored`, `ip_blocked`, `ip_unblocked`, `grade_correction_approved` | 앱 | 관리자 대응 화면에서 기록 |
 
 ### 앱 이벤트 기록 위치
 
@@ -99,3 +100,5 @@ gateway 이벤트와 앱 이벤트는 구현되어 있다(`services/events.py`, 
 - `docker compose -f compose.yaml exec -T web python < scripts/test_app_events.py` (honeypot도 같은 명령) — 정상 로그인·잘못된 비밀번호, 비밀번호 미기록, 권한 거부,
   정상 성적 변경과 패치판의 점수 범위 검증, 파일 다운로드, 글 작성, 허니팟 한정 행위 기록, DB 초기화 후 이벤트 유지, 금지 필드 거부, 기존 DB의 컬럼 마이그레이션.
 - 두 테스트 모두 실제 `/data`가 아니라 `/tmp`의 임시 DB를 쓴다.
+- `docker compose -f compose.yaml exec -T web python < scripts/test_admin_response.py` — 관리자 이벤트 조회, 세션 폐기 경로, 성적 최초 기록 복구, 다른 관리자 접속을 통한 IP 차단 해제를 확인한다.
+- 학생 정정 요청은 `GET /admin/grade-corrections`에서 승인 전 대기하고, 승인 후 성적·`grade_history`·`grade_correction_approved` 이벤트가 함께 갱신된다.

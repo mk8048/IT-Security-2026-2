@@ -96,7 +96,8 @@ WAF는 기본 `monitor` 모드라 공격을 막지 않고 기록만 하므로, �
 - 감사 로거: 각 서비스가 자기 볼륨의 `/data/events.sqlite3`와 stdout(한 줄 JSON)에 보안 이벤트를 남긴다. 서비스끼리 이벤트를 보내지 않는다(앱→gateway 경로는 격리상 막혀 있음).
   앱 DB와 다른 파일이라 시연용 DB 초기화 후에도 이벤트가 남는다. 형식은 [event-schema.md](event-schema.md).
 - 미니 WAF: gateway가 앱으로 보내기 전에 검사한다. 일반 공격(XSS·Path Traversal·기타 SQLi)은 차단만, 로그인 SQLi는 5분 안에 같은 IP·계정으로 3회차면 허니팟으로 전환하고 그 IP를 30분간 허니팟으로 보낸다. 자세한 내용은 [waf.md](waf.md).
-- `sessions`의 `revoked_at/by/reason`, `ip_blocks` 테이블은 스키마만 준비했고 관리자 기능은 아직 없다.
+- 관리자 보안 대응 화면에서 활성 세션 폐기, 최초 `grade_history` 기준 성적 복구, IP 차단·해제를 수행하고 대응 이벤트를 기록한다. 관리자 이벤트 화면은 정상 앱 이벤트 저장소의 최신 100건을 유형·IP로 필터링한다. gateway 이벤트는 gateway 로그에서 확인한다.
+- 학생의 성적 정정 요청은 승인 대기 상태로 저장되며 관리자 승인 뒤에만 성적과 변경 이력이 갱신된다.
 - 실습 파일 `syllabus.txt`는 `db.seed_files()`가 `/files`에 만든다(이미 있으면 덮어쓰지 않음).
 
 ## 5. 실행과 검증
