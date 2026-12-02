@@ -1,7 +1,5 @@
 # 정보 보안 기말 프로젝트 시연 가이드
 
-Notion 원본: https://app.notion.com/p/425833a88b7e809a938aee36b37adec9
-
 ## 계정과 역할
 
 | ID | 이름 | 역할 |
@@ -150,19 +148,59 @@ sudo docker compose exec -T gateway \
 | 사고 대응 | 세션 재사용 실패, `45점·95점` 복구, 이전 비밀번호 거부, IP 차단 | 보안 이벤트와 복구 화면 |
 | WAF·허니팟 | WAF 차단과 허니팟 전환, 미끼 데이터만 변경, 정상 웹 `45점·95점` 유지 | 게이트웨이·허니팟 로그와 두 성적 화면 |
 
-## DB 초기화
+## 명령어
 
-```bash
+- 취약 버전 전환
+
+```jsx
+sudo ./scripts/switch-version.sh no-patch
+```
+
+- 패치 버전 전환
+
+```jsx
+sudo ./scripts/switch-version.sh patch
+```
+
+- 허니팟 전환
+
+```jsx
+sudo env GATEWAY_TARGET=honeypot \
+  docker compose up -d --no-deps --force-recreate gateway
+```
+
+- 허니팟 활동 로그 확인
+
+```jsx
+sudo docker compose logs -f --tail=20 honeypot \
+  | grep --line-buffered -F 'honeypot_activity'
+```
+
+- Web 전환
+
+```jsx
+sudo env GATEWAY_TARGET=web \
+  docker compose up -d --no-deps --force-recreate gateway
+  
+sudo docker compose exec -T gateway \
+  python -c 'import sqlite3; c=sqlite3.connect("/data/events.sqlite3"); c.execute("DELETE FROM diversions"); c.commit(); c.close()'
+```
+
+- Web, 허니팟 DB 초기화
+
+```jsx
 cd /home/ubuntu/security-lab
+
 sudo docker compose exec -T web \
   python -c 'import db; db.reset_db("web")'
+
 sudo docker compose exec -T honeypot \
   python -c 'import db; db.reset_db("honeypot")'
 ```
 
-IP 차단 상태 초기화
+- IP 차단 상태 초기화
 
-```bash
+```jsx
 sudo docker compose exec -T web python -c \
 'import db; c=db.connect(); c.execute("UPDATE ip_blocks SET released_at=datetime(\"now\") WHERE released_at IS NULL"); c.commit()'
 ```
