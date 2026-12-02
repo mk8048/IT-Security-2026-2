@@ -1,0 +1,54 @@
+--- services/db.py
++++ services/db.py
+@@ -102,8 +102,8 @@
+     return conn
+ 
+ SEED_PASSWORDS = {
+-    "web": {"admin":"admin-pass", "prof1":"prof-pass", "stu1":"stu1-pass", "stu2":"stu2-pass"},
+-    "honeypot":{"admin":"admin1234", "prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
++    "web": {"prof1":"prof-pass", "stu1":"stu1-pass", "stu2":"stu2-pass"},
++    "honeypot":{"prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
+ }
+ 
+ def seed(conn, service):
+@@ -113,6 +112,5 @@
+     pw_map = SEED_PASSWORDS[service]
+     users = [
+-        ("admin", "관리자", "admin"),
+         ("prof1", "김교수", "professor"),
+-        ("stu1", "학생A", "student"),
+-        ("stu2", "학생B", "student"),
++        ("stu1", "이공격", "student"),
++        ("stu2", "김친구", "student"),
+@@ -126,1 +125,1 @@
+-    for student, score in (("stu1", 85), ("stu2", 72)):
++    for student, score in (("stu1", 45), ("stu2", 95)):
+@@ -143,4 +142,5 @@
+     conn.execute("INSERT INTO posts (author_id, title, content) VALUES (?, ?, ?)",
+             (uid["prof1"], "공지",
+-              '중간고사 일정 안내입니다.<br>'
+-              '<a href="/files/download?name=syllabus.txt">강의계획서 다운로드</a>'))
++             '중간고사 보느라 수고하셨습니다.<br><br>'
++             '성적 확인하시고 이의가 있으신 분은 게시판을 통해 이의 신청 문의 남겨주시기 바랍니다.<br><br>'
++             '감사합니다.'))
+--- services/app.py
++++ services/app.py
+@@ -119,2 +119,3 @@
+ def inject_service():
+-    return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot"}
++    return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot",
++            "version_label": os.environ.get("APP_VERSION_LABEL", "취약 버전")}
+--- services/templates/base.html
++++ services/templates/base.html
+@@ -35,2 +35,3 @@
+ {% endif %}
++<p class="version-label">현재 실행 버전: {{ version_label }}</p>
+ <main>
+--- services/board.py
++++ services/board.py
+@@ -15,1 +15,1 @@
+-        """SELECT p.id, p.title, u.name AS author, p.created_at
++        """SELECT p.id, p.title, u.name || ' (' || u.username || ')' AS author, p.created_at
+@@ -27,1 +27,1 @@
+-        """SELECT p.id, p.title, p.content, u.name AS author, p.created_at
++        """SELECT p.id, p.title, p.content, u.name || ' (' || u.username || ')' AS author, p.created_at

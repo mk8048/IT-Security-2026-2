@@ -2,3 +2,5 @@ services:
   web:
     image: security-lab-python:no-patch-web
     pull_policy: never
+    environment:
+      APP_VERSION_LABEL: 취약 버전

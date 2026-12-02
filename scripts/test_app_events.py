@@ -89,7 +89,7 @@ class AppEventTest(unittest.TestCase):
         if SERVICE == "web":
             self.assertEqual(self.call("post", path, data={"score": "101"}).status_code, 400)
         change, = self.rows("grade_changed")[before:]
-        self.assertEqual((change["target"], change["old_value"], change["new_value"]), ("stu2/SEC101", "72", "80"))
+        self.assertEqual((change["target"], change["old_value"], change["new_value"]), ("stu2/SEC101", "95", "80"))
 
     def test_file_downloaded_and_post_created(self):
         self.login("stu2", PW["stu2"])

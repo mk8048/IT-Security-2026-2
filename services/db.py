@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS users (
     username      TEXT NOT NULL UNIQUE,
     password      TEXT NOT NULL,
     name          TEXT NOT NULL,
-    role          TEXT NOT NULL CHECK (role IN ('student', 'professor', 'admin')),
+    role          TEXT NOT NULL CHECK (role IN ('student', 'professor')),
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -132,11 +132,11 @@ def connect(timeout=2):
     return conn
 
 SEED_PASSWORDS = {
-    "web": {"admin":"admin-pass", "prof1":"prof-pass", "stu1":"stu1-pass", "stu2":"stu2-pass"},
-    "honeypot":{"admin":"admin1234", "prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
+    "web": {"prof1":"prof-pass", "stu1":"stu1-pass", "stu2":"stu2-pass"},
+    "honeypot":{"prof1":"prof1234", "stu1":"stu1-1234", "stu2":"stu2-1234"}
 }
 
-SEED_NOTICE = "중간고사 일정 안내입니다."
+SEED_NOTICE = "중간고사 보느라 수고하셨습니다.\n\n성적 확인하시고 이의가 있으신 분은 게시판을 통해 이의 신청 문의 남겨주시기 바랍니다.\n\n감사합니다."
 SYLLABUS = "syllabus.txt"
 LEGACY_ATTACHMENT_SEPARATOR = "<br><br>첨부파일: "
 LEGACY_ATTACHMENT = re.compile(r'<a href="/files/download\?name=([^"]+)">([^<]+)</a>')
@@ -155,10 +155,9 @@ def seed(conn, service):
 
     pw_map = SEED_PASSWORDS[service]
     users = [
-        ("admin", "관리자", "admin"),
         ("prof1", "김교수", "professor"),
-        ("stu1", "학생A", "student"),
-        ("stu2", "학생B", "student"),
+        ("stu1", "이공격", "student"),
+        ("stu2", "김친구", "student"),
     ]
     for username, name, role in users:
         conn.execute(
@@ -171,7 +170,7 @@ def seed(conn, service):
                  ("SEC101", "정보보호 및 보안", uid["prof1"]))
     cid = conn.execute("SELECT id FROM courses WHERE code = 'SEC101'").fetchone()["id"]
 
-    for student, score in (("stu1", 85), ("stu2", 72)):
+    for student, score in (("stu1", 45), ("stu2", 95)):
         cur = conn.execute(
             "INSERT INTO grades (student_id, course_id, score) VALUES (?, ?, ?)",
             (uid[student], cid, score))
@@ -183,8 +182,6 @@ def seed(conn, service):
                  (SYLLABUS, "강의계획서", uid["prof1"]))
     notice = conn.execute("INSERT INTO posts (author_id, title, content) VALUES (?, ?, ?)",
                           (uid["prof1"], "공지", SEED_NOTICE))
-    conn.execute("INSERT INTO post_attachments (post_id, filename) VALUES (?, ?)",
-                 (notice.lastrowid, SYLLABUS))
 
 
 # files 테이블 시드와 짝을 이루는 실습용 파일 (파일명 -> 내용). 모두 가상의 더미 내용이다.
@@ -206,14 +203,26 @@ def seed_files():
 
 
 def _upgrade(conn):
-    if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version not in (0, 1):
         return
+    converted = False
     for user in conn.execute("SELECT id, password FROM users").fetchall():
+        # 취약 버전 DB 초기화는 user_version을 보존한다. 기존 가입 비밀번호는 최대 72자이며 저장 해시는 이보다 길다.
+        if version == 1 and len(user["password"]) > 72:
+            continue
         conn.execute("UPDATE users SET password = ? WHERE id = ?",
                      (generate_password_hash(user["password"]), user["id"]))
-    # 패치 전에 발급된 세션 행은 보존하되 새 인증을 거치게 한다.
-    conn.execute("""UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = 'patch_upgrade'
-                    WHERE revoked_at IS NULL""")
+        converted = True
+    if version == 0 or converted:
+        # 패치 전에 발급된 세션 행은 보존하되 새 인증을 거치게 한다.
+        conn.execute("""UPDATE sessions SET revoked_at = datetime('now'), revoke_reason = 'patch_upgrade'
+                        WHERE revoked_at IS NULL""")
+    if version == 1:
+        html_notice = SEED_NOTICE.replace("\n", "<br>")
+        conn.execute("UPDATE posts SET content = ? WHERE title = '공지' AND content = ?",
+                     (SEED_NOTICE, html_notice))
+        return
 
     old_notice = (f'{SEED_NOTICE}<br>'
                   f'<a href="/files/download?name={SYLLABUS}">강의계획서 다운로드</a>')
@@ -262,7 +271,8 @@ def reset_db(service):
         if current is None or current["service"] != service:
             raise RuntimeError("앱과 데이터 볼륨의 서비스가 일치하지 않습니다.")
         seed_files()
-        for table in ("ip_blocks", "sessions", "grade_correction_requests", "files", "post_attachments", "posts",
+        conn.execute("UPDATE ip_blocks SET released_at = datetime('now') WHERE released_at IS NULL")
+        for table in ("sessions", "grade_correction_requests", "files", "post_attachments", "posts",
                       "grade_history", "grades", "courses", "users"):
             conn.execute(f"DELETE FROM {table}")
         seed(conn, service)

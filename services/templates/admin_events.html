@@ -13,7 +13,7 @@
   <label>출발지 IP <input name="source_ip" value="{{ selected_ip }}" maxlength="64"></label>
   <button type="submit">조회</button>
 </form>
-<table>
+<table class="event-table">
   <tr><th>시각</th><th>유형</th><th>출발지</th><th>경로</th><th>계정</th><th>조치</th><th>요약</th></tr>
   {% for row in rows %}
   <tr>

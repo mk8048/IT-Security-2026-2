@@ -13,7 +13,7 @@ board_bp = Blueprint("board", __name__)
 @login_required
 def board_list():
     rows = get_db().execute(
-        """SELECT p.id, p.title, u.name AS author, p.created_at
+        """SELECT p.id, p.title, u.name || ' (' || u.username || ')' AS author, p.created_at
            FROM posts p JOIN users u ON u.id = p.author_id
            ORDER BY p.id DESC"""
     ).fetchall()
@@ -25,7 +25,7 @@ def board_list():
 @login_required
 def board_detail(post_id):
     post = get_db().execute(
-        """SELECT p.id, p.title, p.content, u.name AS author, p.created_at, a.filename
+        """SELECT p.id, p.title, p.content, u.name || ' (' || u.username || ')' AS author, p.created_at, a.filename
            FROM posts p JOIN users u ON u.id = p.author_id
            LEFT JOIN post_attachments a ON a.post_id = p.id
            WHERE p.id = ?""",

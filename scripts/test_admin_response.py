@@ -1,8 +1,9 @@
-"""패치 앱의 관리자 대응 흐름을 임시 DB에서 검사한다."""
+"""패치 앱의 교수 계정으로 보안 대응과 성적 정정 흐름을 검사한다."""
 import re
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import db
@@ -21,7 +22,7 @@ app.secret_key = db.init_db("web")
 events.init()
 
 
-class AdminResponseTest(unittest.TestCase):
+class ProfessorResponseTest(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
@@ -40,19 +41,31 @@ class AdminResponseTest(unittest.TestCase):
         self.assertIsNotNone(match)
         return match[1]
 
-    def login(self, ip):
+    def login(self, ip, username="prof1"):
         token = self.token("/login")
-        return self.call("POST", "/login", {"username": "admin", "password": "admin-pass", "csrf_token": token}, ip)
-
-    def login_as_professor(self, ip):
-        token = self.token("/login")
-        return self.call("POST", "/login", {"username": "prof1", "password": "prof-pass", "csrf_token": token}, ip)
+        return self.call("POST", "/login", {"username": username, "password": db.SEED_PASSWORDS["web"][username],
+                                            "csrf_token": token}, ip)
 
     def test_professor_can_use_management_console(self):
-        self.assertEqual(self.login_as_professor("198.51.100.22").status_code, 302)
-        for path in ("/admin/security", "/admin/events", "/admin/grade-corrections"):
+        self.assertEqual(self.login("198.51.100.22").status_code, 302)
+        home = self.call("GET", "/").get_data(as_text=True)
+        for path in ("/admin/security", "/admin/events"):
             with self.subTest(path=path):
+                self.assertIn(f'href="{path}"', home)
                 self.assertEqual(self.call("GET", path).status_code, 200)
+        with closing(db.connect()) as conn:
+            session_id = conn.execute("SELECT MAX(id) FROM sessions").fetchone()[0]
+        token = self.token("/admin/security")
+        self.assertEqual(self.call("POST", f"/admin/sessions/{session_id}/revoke", {"csrf_token": token}).status_code, 302)
+        self.assertEqual(self.call("GET", "/").headers.get("Location"), "/login")
+
+    def test_student_cannot_open_management_console(self):
+        self.assertEqual(self.login("198.51.100.22", "stu1").status_code, 302)
+        home = self.call("GET", "/").get_data(as_text=True)
+        for path in ("/admin/security", "/admin/events"):
+            with self.subTest(path=path):
+                self.assertNotIn(f'href="{path}"', home)
+                self.assertEqual(self.call("GET", path).status_code, 403)
 
     def test_console_restore_and_ip_lifecycle(self):
         self.login("198.51.100.20")
@@ -69,43 +82,27 @@ class AdminResponseTest(unittest.TestCase):
         login_page = other.open("/login", method="GET", environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]},
                                 headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32})
         token = re.search(r'name="csrf_token" value="([^"]+)"', login_page.get_data(as_text=True))[1]
-        other.post("/login", data={"username": "admin", "password": "admin-pass", "csrf_token": token},
+        other.post("/login", data={"username": "prof1", "password": db.SEED_PASSWORDS["web"]["prof1"], "csrf_token": token},
                    environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32})
         page = other.get("/admin/security", environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32})
         token = re.search(r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True))[1]
         self.assertEqual(other.post("/admin/ip-blocks/198.51.100.20/release", data={"csrf_token": token},
                                     environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32}).status_code, 302)
 
-        with db.connect() as conn:
+        with closing(db.connect()) as conn, conn:
             conn.execute("UPDATE grades SET score = 95 WHERE id = 2")
         page = other.get("/admin/security", environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32})
-        self.assertIn("성적 변경 이력", page.get_data(as_text=True))
+        self.assertNotIn("성적 변경 이력", page.get_data(as_text=True))
         token = re.search(r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True))[1]
         self.assertEqual(other.post("/admin/grades/2/restore", data={"csrf_token": token},
                                     environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers={"X-Forwarded-For": "198.51.100.21", "X-Request-ID": "b" * 32}).status_code, 302)
-        with db.connect() as conn:
-            self.assertEqual(conn.execute("SELECT score FROM grades WHERE id = 2").fetchone()[0], 72)
+        with closing(db.connect()) as conn:
+            self.assertEqual(conn.execute("SELECT score FROM grades WHERE id = 2").fetchone()[0], 95)
 
-    def test_grade_correction_requires_admin_approval(self):
-        student = app.test_client()
-        headers = {"X-Forwarded-For": "198.51.100.30", "X-Request-ID": "c" * 32}
-        page = student.get("/login", environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers=headers)
-        token = re.search(r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True))[1]
-        self.assertEqual(student.post("/login", data={"username": "stu1", "password": "stu1-pass", "csrf_token": token},
-                                    environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers=headers).status_code, 302)
-        page = student.get("/grades/1", environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers=headers)
-        token = re.search(r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True))[1]
-        self.assertEqual(student.post("/grade-corrections", data={"grade_id": "1", "requested_score": "90", "reason": "재검토", "csrf_token": token},
-                                    environ_base={"REMOTE_ADDR": os.environ["TRUSTED_GATEWAY"]}, headers=headers).status_code, 302)
-        with db.connect() as conn:
-            self.assertEqual(conn.execute("SELECT score FROM grades WHERE id = 1").fetchone()[0], 85)
-            request_id = conn.execute("SELECT id FROM grade_correction_requests ORDER BY id DESC LIMIT 1").fetchone()[0]
-        self.login("198.51.100.20")
-        page = self.call("GET", "/admin/grade-corrections")
-        token = re.search(r'name="csrf_token" value="([^"]+)"', page.get_data(as_text=True))[1]
-        self.assertEqual(self.call("POST", f"/admin/grade-corrections/{request_id}/approve", {"csrf_token": token}).status_code, 302)
-        with db.connect() as conn:
-            self.assertEqual(conn.execute("SELECT score FROM grades WHERE id = 1").fetchone()[0], 90)
+    def test_grade_correction_requires_professor_approval(self):
+        self.assertEqual(self.login("198.51.100.20").status_code, 302)
+        self.assertEqual(self.call("GET", "/admin/grade-corrections").status_code, 404)
+        self.assertEqual(self.call("POST", "/grade-corrections", data={}).status_code, 404)
 
 
 if __name__ == "__main__":

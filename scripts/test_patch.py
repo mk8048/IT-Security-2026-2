@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 import events
@@ -141,6 +141,19 @@ class PatchTest(unittest.TestCase):
         self.assertTrue(check_password_hash(stored["password"], password))
         self.assertEqual(self.login("new_student", password).status_code, 302)
 
+    def test_professor_can_change_password(self):
+        self.assertEqual(self.login("prof1").status_code, 302)
+        self.assertEqual(self.post("/password/change", "/password/change",
+                                   current_password="prof-pass", new_password="prof-new-pass",
+                                   new_password_confirmation="prof-new-pass").status_code, 302)
+        stored, = self.query("SELECT password FROM users WHERE username = 'prof1'")
+        self.assertTrue(check_password_hash(stored["password"], "prof-new-pass"))
+        self.assertEqual(self.login("prof1", "wrong-pass").status_code, 401)
+        self.assertEqual(self.login("prof1", "prof-new-pass").status_code, 302)
+        self.assertEqual(self.post("/password/change", "/password/change",
+                                   current_password="prof-new-pass", new_password="123",
+                                   new_password_confirmation="123").status_code, 400)
+
     def test_legacy_database_is_upgraded_without_losing_account_or_grade(self):
         password = "legacy-fixture-pass"
         token_hash = hashlib.sha256(b"old-session-fixture").hexdigest()
@@ -192,6 +205,55 @@ class PatchTest(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data, b"legacy file")
 
+    def test_existing_admin_login_and_session_are_disabled(self):
+        self.addCleanup(setattr, db, "DB_PATH", db.DB_PATH)
+        db.DB_PATH = str(self.root / "before-role-change.sqlite3")
+        token = "legacy-admin-session-fixture"
+        password = "legacy-admin-password-fixture"
+        old_schema = db.SCHEMA.replace("CHECK (role IN ('student', 'professor'))",
+                                       "CHECK (role IN ('student', 'professor', 'admin'))")
+        with contextlib.closing(db.connect()) as conn, conn:
+            conn.executescript(old_schema)
+            conn.execute("PRAGMA user_version = 1")
+            db.seed(conn, "web")
+            admin_id = conn.execute(
+                "INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, 'admin')",
+                ("legacy_admin", generate_password_hash(password), "기존 관리자"),
+            ).lastrowid
+            conn.execute("INSERT INTO posts (author_id, title, content) VALUES (?, '이전 공지', '이전 내용')",
+                         (admin_id,))
+            conn.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, '2099-01-01 00:00:00')",
+                (hashlib.sha256(token.encode()).hexdigest(), admin_id),
+            )
+
+        app.secret_key = db.init_db("web")
+        self.assertEqual(self.login("legacy_admin", password).status_code, 401)
+        self.client.set_cookie("session_token", token)
+        self.assertEqual(self.call("GET", "/").headers.get("Location"), "/login")
+        self.assertEqual(self.call("GET", "/admin/events").status_code, 403)
+        self.client.delete_cookie("session_token")
+        self.assertEqual(self.login("prof1").status_code, 302)
+        console = self.call("GET", "/admin/security")
+        self.assertEqual(console.status_code, 200)
+        self.assertNotIn("legacy_admin", console.get_data(as_text=True))
+        self.assertEqual(self.query("SELECT author_id FROM posts WHERE title = '이전 공지'")[0][0], admin_id)
+
+    def test_upgrade_repairs_plaintext_after_legacy_reset(self):
+        self.assertEqual(self.login("prof1").status_code, 302)
+        with contextlib.closing(db.connect()) as conn, conn:
+            professor_hash = conn.execute("SELECT password FROM users WHERE username = 'prof1'").fetchone()[0]
+            conn.execute("UPDATE users SET password = ? WHERE username = 'stu1'", (db.SEED_PASSWORDS["web"]["stu1"],))
+            conn.execute("UPDATE grades SET score = 91 WHERE id = 1")
+
+        self.assertEqual(db.init_db("web"), app.secret_key)
+        self.assertEqual(self.call("GET", "/").headers.get("Location"), "/login")
+        self.assertEqual(self.query("SELECT score FROM grades WHERE id = 1")[0][0], 91)
+        self.assertEqual(self.query("SELECT password FROM users WHERE username = 'prof1'")[0][0], professor_hash)
+        self.assertEqual(self.login("stu1").status_code, 302)
+        self.assertEqual(db.init_db("web"), app.secret_key)
+        self.assertEqual(self.call("GET", "/grades").status_code, 200)
+
     def test_startup_leaves_mismatched_service_database_untouched(self):
         self.addCleanup(setattr, db, "DB_PATH", db.DB_PATH)
         db.DB_PATH = str(self.root / "wrong-service.sqlite3")
@@ -212,7 +274,7 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/grades/1").status_code, 404)
         denied = self.post("/grades/2", "/board/write", score="83")
         self.assertEqual(denied.status_code, 403)
-        self.assertEqual(self.query("SELECT score FROM grades WHERE id = 2")[0][0], 72)
+        self.assertEqual(self.query("SELECT score FROM grades WHERE id = 2")[0][0], 95)
         event = self.latest_event("access_denied")
         self.assertEqual((event["path"], event["role"], event["status"]), ("/grades/2", "student", 403))
 
@@ -238,16 +300,16 @@ class PatchTest(unittest.TestCase):
         for invalid_score in ("101", "-1", "83.5", "not-a-score"):
             with self.subTest(score=invalid_score):
                 self.assertEqual(self.post("/grades/2", grade_form, score=invalid_score).status_code, 400)
-        self.assertEqual(self.query("SELECT score FROM grades WHERE id = 2")[0][0], 72)
+        self.assertEqual(self.query("SELECT score FROM grades WHERE id = 2")[0][0], 95)
         self.assertEqual(self.post("/grades/2", grade_form, score="83").status_code, 302)
         scores = [row[0] for row in self.query("SELECT score FROM grades ORDER BY id")]
-        self.assertEqual(scores, [85, 83, 71])
+        self.assertEqual(scores, [45, 83, 71])
         latest, = self.query(
             "SELECT old_score, new_score FROM grade_history WHERE grade_id = 2 ORDER BY id DESC LIMIT 1"
         )
-        self.assertEqual(tuple(latest), (72, 83))
+        self.assertEqual(tuple(latest), (95, 83))
         event = self.latest_event("grade_changed")
-        self.assertEqual((event["target"], event["old_value"], event["new_value"]), ("stu2/SEC101", "72", "83"))
+        self.assertEqual((event["target"], event["old_value"], event["new_value"]), ("stu2/SEC101", "95", "83"))
 
     def test_board_text_and_attachment_are_rendered_separately(self):
         self.assertEqual(self.login("stu2").status_code, 302)
@@ -279,7 +341,7 @@ class PatchTest(unittest.TestCase):
         self.assertEqual(file.headers["X-Content-Type-Options"], "nosniff")
         file.close()
         notice = self.call("GET", "/board/1").get_data(as_text=True)
-        self.assertIn('href="/files/download?name=syllabus.txt"', notice)
+        self.assertNotIn('href="/files/download?name=syllabus.txt"', notice)
         self.assertEqual(self.call("GET", "/files/download", query_string={"name": filename}).status_code, 404)
 
         outside_file = self.root / "outside-fixture.txt"
@@ -338,9 +400,10 @@ class PatchTest(unittest.TestCase):
                 conn.execute("UPDATE grades SET score = 100")
             self.assertEqual(self.call("POST", "/db/reset", data={"csrf_token": parser.token}).status_code, 200)
             scores = self.query("SELECT username, score FROM grades JOIN users ON student_id = users.id")
-            self.assertEqual(dict(scores), {"stu1": 85, "stu2": 72})
+            self.assertEqual(dict(scores), {"stu1": 45, "stu2": 95})
+            self.assertEqual({row[0] for row in self.query("SELECT role FROM users")}, {"student", "professor"})
 
-        self.assertEqual(self.login("admin").status_code, 302)
+        self.assertEqual(self.login("prof1").status_code, 302)
         self.assertEqual(self.call("GET", "/db/reset").status_code, 404)
 
 

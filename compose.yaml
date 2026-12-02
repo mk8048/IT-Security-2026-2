@@ -67,6 +67,7 @@ services:
     environment:
       SERVICE_NAME: web
       TRUSTED_GATEWAY: 172.29.241.2
+      APP_VERSION_LABEL: 패치 버전
       DEMO_RESET_ENABLED: "${DEMO_RESET_ENABLED:-0}"
     volumes: [web-data:/data, web-files:/files]
     networks:
@@ -74,9 +75,9 @@ services:
   honeypot:
     <<: *app
     # 허니팟은 취약점 재현 태그의 이미지를 쓰고, 미끼 데이터는 전용 볼륨에 저장한다.
-    image: security-lab-python:no-patch-version
+    image: security-lab-python:no-patch-honeypot
     pull_policy: never
-    environment: {SERVICE_NAME: honeypot, TRUSTED_GATEWAY: 172.29.242.2}
+    environment: {SERVICE_NAME: honeypot, TRUSTED_GATEWAY: 172.29.242.2, APP_VERSION_LABEL: 패치 버전}
     volumes: [honeypot-data:/data, honeypot-files:/files]
     networks:
       honeynet: {ipv4_address: 172.29.242.3}

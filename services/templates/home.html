@@ -7,28 +7,16 @@
 <ul class="home-menu">
   {% if g.user.role == 'student' %}
     <li><a href="/grades">내 성적 확인</a></li>
-  {% else %}
-    {% if g.user.role == 'professor' %}
+  {% elif g.user.role == 'professor' %}
     <li><a href="/courses">성적 관리</a></li>
-    <li><a href="/admin/grade-corrections">정정 요청</a></li>
-    <li><a href="/board">게시판</a></li>
-    <li><a href="/files">자료실</a></li>
-    <li><hr></li>
-    {% endif %}
-  {% endif %}
-  {% if g.user.role in ('professor', 'admin') %}
     <li><a href="/admin/security">보안 대응 콘솔</a></li>
     <li><a href="/admin/events">보안 이벤트 조회</a></li>
-    {% if demo_reset_enabled %}<li><hr></li>{% endif %}
+    {% if demo_reset_enabled %}
+      <li><a href="/db/reset">실습 DB 초기화</a></li>
+    {% endif %}
   {% endif %}
-  {% if g.user.role in ('professor', 'admin') and demo_reset_enabled %}
-    <li><a href="/db/reset">실습 DB 초기화</a></li>
-    <li><hr></li>
-  {% endif %}
-  {% if g.user.role in ('student', 'admin') %}
-    <li><a href="/board">게시판</a></li>
-    <li><a href="/files">자료실</a></li>
-  {% endif %}
+  <li><a href="/board">게시판</a></li>
+  <li><a href="/files">자료실</a></li>
 </ul>
 {% if not is_honeypot %}
 <details>

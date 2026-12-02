@@ -99,7 +99,7 @@ def file_download():
 
 
 @files_bp.route("/files", methods=["POST"])
-@role_required("professor", "admin")
+@role_required("professor")
 def file_upload():
     upload = request.files.get("file")
     description = request.form.get("description", "")

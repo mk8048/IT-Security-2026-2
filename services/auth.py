@@ -67,6 +67,7 @@ def load_user():
         """SELECT u.id, u.username, u.name, u.role
            FROM sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = ?
+             AND u.role IN ('student', 'professor')
              AND s.revoked_at IS NULL
              AND s.expires_at > ?""",
         (_hash(token), _now()),
@@ -127,7 +128,8 @@ def login():
     try:
         # [패치] 아이디는 SQL 매개변수로 조회하고, 비밀번호는 저장된 해시와 대조한다.
         user = conn.execute(
-            "SELECT id, role, password FROM users WHERE username = ?", (username,),
+            "SELECT id, role, password FROM users WHERE username = ? AND role IN ('student', 'professor')",
+            (username,),
         ).fetchone()
         if user is None or len(password) > 72 or not check_password_hash(user["password"], password):
             emit("login_attempt", account=username, auth_result="fail", status=401)
@@ -163,6 +165,34 @@ def login():
     return resp
 
 
+@auth_bp.route("/password/change", methods=["GET", "POST"])
+@role_required("professor")
+def change_password():
+    if request.method == "GET":
+        return render_template("password_change.html")
+
+    current = request.form.get("current_password", "")
+    new = request.form.get("new_password", "")
+    confirmation = request.form.get("new_password_confirmation", "")
+    stored = get_db().execute("SELECT password FROM users WHERE id = ?", (g.user["id"],)).fetchone()
+    error = None
+    if stored is None or not check_password_hash(stored["password"], current):
+        error = "현재 비밀번호가 올바르지 않습니다."
+    elif not 4 <= len(new) <= 72:
+        error = "새 비밀번호는 4~72자여야 합니다."
+    elif new != confirmation:
+        error = "새 비밀번호가 일치하지 않습니다."
+    if error:
+        return render_template("password_change.html", error=error), 400
+
+    with get_db():
+        get_db().execute("UPDATE users SET password = ? WHERE id = ?",
+                         (generate_password_hash(new), g.user["id"]))
+    emit("password_changed", result="success", status=302,
+         user_id=g.user["id"], role=g.user["role"])
+    return redirect("/")
+
+
 @auth_bp.route("/db/reset", methods=["POST"])
 def reset_database():
     if os.environ.get("DEMO_RESET_ENABLED") != "1":
@@ -180,7 +210,7 @@ def reset_database_confirm():
 
 
 @auth_bp.get("/admin/security")
-@role_required("professor", "admin")
+@role_required("professor")
 def security_console():
     conn = get_db()
     return render_template(
@@ -188,27 +218,19 @@ def security_console():
         sessions=conn.execute(
             "SELECT s.id, u.username, u.name, s.source_ip, s.created_at, s.expires_at "
             "FROM sessions s JOIN users u ON u.id = s.user_id "
-            "WHERE s.revoked_at IS NULL ORDER BY s.created_at DESC"
+            "WHERE s.revoked_at IS NULL AND u.role IN ('student', 'professor') ORDER BY s.created_at DESC"
         ).fetchall(),
         grades=conn.execute(
             "SELECT gr.id, u.username, c.code, gr.score "
             "FROM grades gr JOIN users u ON u.id = gr.student_id "
             "JOIN courses c ON c.id = gr.course_id ORDER BY gr.id"
         ).fetchall(),
-        grade_history=conn.execute(
-            "SELECT h.changed_at, s.username AS student, c.code, h.old_score, h.new_score, "
-            "COALESCE(changer.username, '알 수 없음') AS changed_by, h.source_ip "
-            "FROM grade_history h JOIN grades gr ON gr.id = h.grade_id "
-            "JOIN users s ON s.id = gr.student_id JOIN courses c ON c.id = gr.course_id "
-            "LEFT JOIN users changer ON changer.id = h.changed_by "
-            "ORDER BY h.id DESC LIMIT 100"
-        ).fetchall(),
         blocks=conn.execute("SELECT ip, reason, blocked_at, released_at FROM ip_blocks WHERE released_at IS NULL ORDER BY blocked_at DESC").fetchall(),
     )
 
 
 @auth_bp.post("/admin/sessions/<int:session_id>/revoke")
-@role_required("professor", "admin")
+@role_required("professor")
 def revoke_session(session_id):
     conn = get_db()
     with conn:
@@ -222,7 +244,7 @@ def revoke_session(session_id):
 
 
 @auth_bp.post("/admin/grades/<int:grade_id>/restore")
-@role_required("professor", "admin")
+@role_required("professor")
 def restore_grade(grade_id):
     conn = get_db()
     baseline = conn.execute(
@@ -243,7 +265,7 @@ def restore_grade(grade_id):
 
 
 @auth_bp.post("/admin/ip-blocks")
-@role_required("professor", "admin")
+@role_required("professor")
 def block_ip():
     ip = request.form.get("ip", "").strip()
     reason = request.form.get("reason", "admin_response").strip()[:100]
@@ -257,7 +279,7 @@ def block_ip():
 
 
 @auth_bp.post("/admin/ip-blocks/<path:ip>/release")
-@role_required("professor", "admin")
+@role_required("professor")
 def release_ip(ip):
     with get_db():
         changed = get_db().execute("UPDATE ip_blocks SET released_at=datetime('now'), released_by=? WHERE ip=? AND released_at IS NULL",
@@ -293,7 +315,6 @@ def signup():
     conn = get_db()
     try:
         # 역할은 요청값을 받지 않고 서버에서 student로 고정한다(권한 상승 방지).
-        # 교수·관리자 계정은 시드 데이터나 관리자 기능으로만 만든다.
         conn.execute(
             "INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, 'student')",
             (username, generate_password_hash(password), name),

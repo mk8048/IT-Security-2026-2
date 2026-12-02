@@ -7,15 +7,6 @@
   <tr><td>{{ row.name }}</td><td>{{ row.username }}</td><td>{{ row.code }}</td><td>{{ row.title }}</td><td>{{ row.score }}</td><td>{{ row.updated_at }}</td></tr>
 </table>
 <p><a href="/grades">내 성적</a></p>
-{% if g.user.role == 'student' and not is_honeypot %}
-<form method="post" action="/grade-corrections">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <input type="hidden" name="grade_id" value="{{ row.id }}">
-  <label>정정 점수 <input name="requested_score" type="number" min="0" max="100" required></label>
-  <label>사유 <input name="reason" maxlength="300" required></label>
-  <button>정정 요청</button>
-</form>
-{% endif %}
 {% if not is_honeypot %}
 <details>
   <summary>IDOR/BOLA</summary>

@@ -136,8 +136,8 @@ def health():
 
 @app.get("/admin/events")
 def admin_events():
-    """관리자만 자기 서비스의 감사 이벤트를 최신순으로 조회한다."""
-    if g.user is None or g.user["role"] not in ("professor", "admin"):
+    """교수만 자기 서비스의 감사 이벤트를 최신순으로 조회한다."""
+    if g.user is None or g.user["role"] != "professor":
         abort(403)
     event_type = request.args.get("event_type", "").strip()[:40]
     source_ip = request.args.get("source_ip", "").strip()[:64]
@@ -179,4 +179,5 @@ def block_honeypot_features():
 @app.context_processor
 def inject_service():
     return {"service": SERVICE, "is_honeypot": SERVICE == "honeypot",
+            "version_label": os.environ.get("APP_VERSION_LABEL", "패치 버전"),
             "csrf_token": csrf_token, "demo_reset_enabled": os.environ.get("DEMO_RESET_ENABLED") == "1"}
