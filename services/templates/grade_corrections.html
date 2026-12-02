@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}성적 정정 요청{% endblock %}
+{% block content %}
+<h2>성적 정정 요청</h2>
+<p>승인 전에는 성적이 변경되지 않습니다.</p>
+<table>
+  <tr><th>요청자</th><th>학생</th><th>과목</th><th>요청 점수</th><th>사유</th><th>상태</th><th>처리</th></tr>
+  {% for row in rows %}
+  <tr>
+    <td>{{ row.requester }}</td><td>{{ row.student }}</td><td>{{ row.code }}</td>
+    <td>{{ row.requested_score }}</td><td>{{ row.reason }}</td><td>{{ row.status }}</td>
+    <td>{% if row.status == 'pending' %}
+      <form method="post" action="/admin/grade-corrections/{{ row.id }}/approve">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>승인</button>
+      </form>
+    {% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="7">정정 요청이 없습니다.</td></tr>{% endfor %}
+</table>
+{% endblock %}

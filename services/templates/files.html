@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}자료실{% endblock %}
+{% block content %}
+<h2>자료실</h2>
+<table border="1">
+  <tr><th>번호</th><th>파일명</th><th>설명</th><th>등록자</th></tr>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.id }}</td>
+    <td><a href="{{ url_for('files.file_download', name=r.filename) }}">{{ r.filename }}</a></td>
+    <td>{{ r.description }}</td>
+    <td>{{ r.uploader }}</td>
+  </tr>
+  {% endfor %}
+</table>
+
+{# 허니팟은 자료 업로드를 받지 않는다 #}
+{% if g.user.role == 'professor' and not is_honeypot %}
+<h3>자료 등록</h3>
+<form method="post" action="/files" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label>파일 (TXT·PDF·PNG·JPEG) <input type="file" name="file" accept=".txt,.pdf,.png,.jpg,.jpeg" required></label><br>
+  <input name="description" placeholder="설명" size="40"><br>
+  <button>등록</button>
+</form>
+{% endif %}
+<p><a href="/board">게시판</a></p>
+{% if not is_honeypot %}
+<details>
+  <summary>Path Traversal·업로드 취약점</summary>
+  <p><strong>패치 전</strong> <code>/files/download?name=..%2F..%2Fapp%2Fauth.py</code>처럼 파일명을 경로에 그대로 이어 붙여 자료실 밖 파일을 읽을 수 있었습니다. <code>xss.html</code>도 업로드 후 <code>text/html</code>로 브라우저에 바로 보내 저장형 XSS가 가능했고, 같은 파일명 업로드는 기존 파일을 덮어썼습니다.</p>
+  <p><strong>패치 후</strong> 파일명에 경로 구분자를 거부하고 DB에 등록된 단일 파일만 <code>O_NOFOLLOW</code>로 열어 다운로드합니다. TXT·PDF·PNG·JPEG 형식과 파일 시그니처를 검사하고, 새 파일은 <code>xb</code>로 생성해 기존 파일 덮어쓰기를 막습니다.</p>
+  <ol>
+    <li>자료실 목록에서 등록된 파일명을 클릭해 다운로드가 시작되는지 확인합니다.</li>
+    {% if g.user.role == 'professor' %}
+    <li>새 이름의 시연용 TXT 파일을 등록한 뒤, 같은 파일을 다시 올려 중복 등록이 거부되는지 확인합니다.</li>
+    {% endif %}
+  </ol>
+</details>
+{% endif %}
+{% endblock %}

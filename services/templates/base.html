@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}학사 포털{% endblock %}</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; background: #f6f7f9; }
+    nav { background: #1f3a5f; padding: 10px 20px; display: flex; gap: 16px; align-items: center; }
+    nav a, nav span { color: #fff; text-decoration: none; }
+    nav .spacer { flex: 1; }
+    nav form { margin: 0; }
+    .csrf-token { margin: 12px 20px; overflow-wrap: anywhere; }
+    .version-label { margin: 12px 20px 0; color: #1f3a5f; font-weight: 700; }
+    main { width: calc(100% - 48px); max-width: 800px; margin: 24px auto; background: #fff; padding: 24px; box-sizing: border-box; border-radius: 6px; }
+    main:has(.event-table) { max-width: 1280px; }
+    table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; overflow-wrap: anywhere; word-break: break-word; }
+    .event-table { font-size: 14px; }
+    .event-table th, .event-table td { padding: 10px 12px; }
+    th { background: #eef1f5; }
+    .error { color: #b00020; white-space: pre-wrap; }
+    .post-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    input, textarea { margin: 4px 0; }
+  </style>
+</head>
+<body data-service="{{ service }}">
+{% if g.user %}
+{% set logout_csrf = csrf_token() %}
+<nav>
+  <a href="/">홈</a>
+  {% if g.user.role == 'student' %}
+    <a href="/grades">내 성적</a>
+  {% elif g.user.role == 'professor' %}
+    <a href="/courses">성적관리</a>
+    <a href="/admin/security">보안 대응</a>
+    <a href="/admin/events">보안 이벤트</a>
+    <a href="/password/change">비밀번호 변경</a>
+  {% endif %}
+  <a href="/board">게시판</a>
+  <a href="/files">자료실</a>
+  <span class="spacer"></span>
+  <span>{{ g.user.name }} ({{ g.user.role }})</span>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{ logout_csrf }}">
+    <button>로그아웃</button>
+  </form>
+</nav>
+{% if logout_csrf %}
+<p class="csrf-token"><strong>CSRF 토큰 발급됨</strong> <code>{{ logout_csrf }}</code></p>
+{% endif %}
+{% endif %}
+<p class="version-label">현재 실행 버전: {{ version_label }}</p>
+<main>
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

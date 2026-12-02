@@ -11,16 +11,18 @@ x-runtime: &runtime
     options: {max-size: 10m, max-file: "3"}
 x-app: &app
   <<: *runtime
-  build:
-    context: .
-    dockerfile: services/Dockerfile
-  image: security-lab-python:stage1
   healthcheck:
     test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
     interval: 10s
     timeout: 5s
     retries: 3
     start_period: 10s
+x-patched-app: &patched-app
+  <<: *app
+  build:
+    context: .
+    dockerfile: services/Dockerfile
+  image: security-lab-python:patch-version
 services:
   nginx:
     <<: *runtime
@@ -41,10 +43,11 @@ services:
       timeout: 5s
       retries: 3
   gateway:
-    <<: *app
+    <<: *patched-app
     command: [gunicorn, --bind=172.29.240.3:8000, --workers=2, --timeout=20, --no-control-socket, --forwarded-allow-ips=, gateway:app]
     environment:
       GATEWAY_TARGET: ${GATEWAY_TARGET:-web}
+      WAF_MODE: ${WAF_MODE:-monitor}
     volumes: [gateway-data:/data]
     networks:
       frontnet: {ipv4_address: 172.29.240.3}
@@ -60,14 +63,21 @@ services:
       web: {condition: service_healthy}
       honeypot: {condition: service_healthy}
   web:
-    <<: *app
-    environment: {SERVICE_NAME: web, TRUSTED_GATEWAY: 172.29.241.2}
+    <<: *patched-app
+    environment:
+      SERVICE_NAME: web
+      TRUSTED_GATEWAY: 172.29.241.2
+      APP_VERSION_LABEL: 패치 버전
+      DEMO_RESET_ENABLED: "${DEMO_RESET_ENABLED:-0}"
     volumes: [web-data:/data, web-files:/files]
     networks:
       appnet: {ipv4_address: 172.29.241.3}
   honeypot:
     <<: *app
-    environment: {SERVICE_NAME: honeypot, TRUSTED_GATEWAY: 172.29.242.2}
+    # 허니팟은 취약점 재현 태그의 이미지를 쓰고, 미끼 데이터는 전용 볼륨에 저장한다.
+    image: security-lab-python:no-patch-honeypot
+    pull_policy: never
+    environment: {SERVICE_NAME: honeypot, TRUSTED_GATEWAY: 172.29.242.2, APP_VERSION_LABEL: 패치 버전}
     volumes: [honeypot-data:/data, honeypot-files:/files]
     networks:
       honeynet: {ipv4_address: 172.29.242.3}

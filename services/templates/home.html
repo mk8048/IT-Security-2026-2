@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ g.user.name }}님, 환영합니다</h2>
+<style>
+  .home-menu { list-style: none; padding: 0; }
+</style>
+<ul class="home-menu">
+  {% if g.user.role == 'student' %}
+    <li><a href="/grades">내 성적 확인</a></li>
+  {% elif g.user.role == 'professor' %}
+    <li><a href="/courses">성적 관리</a></li>
+    <li><a href="/admin/security">보안 대응 콘솔</a></li>
+    <li><a href="/admin/events">보안 이벤트 조회</a></li>
+    {% if demo_reset_enabled %}
+      <li><a href="/db/reset">실습 DB 초기화</a></li>
+    {% endif %}
+  {% endif %}
+  <li><a href="/board">게시판</a></li>
+  <li><a href="/files">자료실</a></li>
+</ul>
+{% if not is_honeypot %}
+<details>
+  <summary>보안 시나리오 시연 순서</summary>
+  <ol>
+    <li>패치 버전에서는 본인 성적만 조회되고, 상태 변경 폼은 CSRF 토큰을 확인합니다.</li>
+    <li>교수의 담당 과목 성적 변경은 0~100점 범위에서만 처리되고 변경 이력이 남습니다.</li>
+    <li>WAF 차단 모드에서는 반복 탐지 요청이 차단되며 조건 충족 시 허니팟으로 전환됩니다.</li>
+    <li>허니팟의 미끼 데이터 변경은 정상 서비스의 성적과 분리됩니다.</li>
+  </ol>
+  <p>전체 명령과 확인 기준은 <code>docs/patch-demo-guide.md</code>를 참고합니다.</p>
+</details>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}보안 이벤트{% endblock %}
+{% block content %}
+<h2>보안 이벤트</h2>
+<p>현재 서비스(<code>{{ service }}</code>)의 이벤트만 표시합니다. 최신 100건까지 조회합니다.</p>
+<form method="get" action="/admin/events">
+  <label>유형
+    <select name="event_type">
+      <option value="">전체</option>
+      {% for item in event_types %}<option value="{{ item }}"{% if item == selected_type %} selected{% endif %}>{{ item }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>출발지 IP <input name="source_ip" value="{{ selected_ip }}" maxlength="64"></label>
+  <button type="submit">조회</button>
+</form>
+<table class="event-table">
+  <tr><th>시각</th><th>유형</th><th>출발지</th><th>경로</th><th>계정</th><th>조치</th><th>요약</th></tr>
+  {% for row in rows %}
+  <tr>
+    <td>{{ row.timestamp }}</td><td>{{ row.event_type }}</td><td>{{ row.source_ip }}</td>
+    <td>{{ row.method }} {{ row.path }}</td><td>{{ row.account or '' }}</td>
+    <td>{{ row.action or row.result or '' }}</td><td>{{ row.summary or row.target or '' }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7">조건에 맞는 이벤트가 없습니다.</td></tr>{% endfor %}
+</table>
+{% endblock %}

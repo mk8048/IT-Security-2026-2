@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}보안 대응{% endblock %}
+{% block content %}
+<h2>보안 대응 콘솔</h2>
+<h3>활성 세션 폐기</h3>
+<table><tr><th>계정</th><th>출발지</th><th>만료</th><th></th></tr>
+{% for row in sessions %}<tr><td>{{ row.username }}</td><td>{{ row.source_ip }}</td><td>{{ row.expires_at }}</td><td><form method="post" action="/admin/sessions/{{ row.id }}/revoke"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>폐기</button></form></td></tr>{% else %}<tr><td colspan="4">활성 세션 없음</td></tr>{% endfor %}</table>
+<h3>성적 복구</h3>
+<table><tr><th>학생</th><th>과목</th><th>현재 점수</th><th></th></tr>
+{% for row in grades %}<tr><td>{{ row.username }}</td><td>{{ row.code }}</td><td>{{ row.score }}</td><td><form method="post" action="/admin/grades/{{ row.id }}/restore"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>최초 기록으로 복구</button></form></td></tr>{% endfor %}</table>
+<h3>IP 차단</h3>
+<form method="post" action="/admin/ip-blocks"><input name="ip" placeholder="IP 주소" required><input name="reason" placeholder="사유"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>차단</button></form>
+<table><tr><th>IP</th><th>사유</th><th></th></tr>{% for row in blocks %}<tr><td>{{ row.ip }}</td><td>{{ row.reason }}</td><td><form method="post" action="/admin/ip-blocks/{{ row.ip }}/release"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>해제</button></form></td></tr>{% else %}<tr><td colspan="3">차단된 IP 없음</td></tr>{% endfor %}</table>
+{% endblock %}

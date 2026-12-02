@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}성적 상세{% endblock %}
+{% block content %}
+<h2>성적 상세</h2>
+<table border="1">
+  <tr><th>학생</th><th>아이디</th><th>과목코드</th><th>과목명</th><th>점수</th><th>수정일</th></tr>
+  <tr><td>{{ row.name }}</td><td>{{ row.username }}</td><td>{{ row.code }}</td><td>{{ row.title }}</td><td>{{ row.score }}</td><td>{{ row.updated_at }}</td></tr>
+</table>
+<p><a href="/grades">내 성적</a></p>
+{% if not is_honeypot %}
+<details>
+  <summary>IDOR/BOLA</summary>
+  <p><strong>패치 전</strong> 로그인한 학생이 <code>/grades/2</code>에서 URL의 성적 ID만 다른 값으로 바꾸면 다른 학생의 이름과 점수가 표시됐습니다. 조회 SQL에 로그인 사용자와 성적 소유자의 일치 조건이 없었기 때문입니다.</p>
+  <p><strong>패치 후</strong> 조회 SQL에 <code>WHERE gr.id = ? AND gr.student_id = ?</code>를 추가해 로그인한 학생의 성적만 반환하고, 다른 학생의 ID는 <code>404</code>로 처리합니다.</p>
+  <p><strong>내 성적</strong>으로 돌아가 목록에서 상세를 엽니다. 학생 이름과 아이디가 로그인한 계정과 일치하는지 확인합니다.</p>
+</details>
+{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
-"""Run inside gateway: docker compose exec -T gateway python < scripts/test_gateway.py."""
+"""Run inside gateway: docker compose -f compose.yaml exec -T gateway python < scripts/test_gateway.py."""
 import io
+import sqlite3
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,8 +17,9 @@ class Backend(BaseHTTPRequestHandler):
         seen.update(path=self.path, method=self.command, headers=self.headers,
                     body=self.rfile.read(int(self.headers.get("Content-Length", 0))))
         self.send_response(201)
-        self.send_header("Set-Cookie", "a=1; HttpOnly")
-        self.send_header("Set-Cookie", "b=2; HttpOnly")
+        self.send_header("Set-Cookie", "session_token=; Max-Age=0; Path=/; HttpOnly")
+        self.send_header("Set-Cookie", "csrf_session=fixture; Path=/; HttpOnly")
+        self.send_header("Set-Cookie", "web_session_token=foreign; Path=/")
         self.send_header("Connection", "X-Private")
         self.send_header("X-Private", "remove-me")
         self.end_headers()
@@ -33,7 +35,8 @@ class GatewayTest(unittest.TestCase):
                 "RAW_URI": "/submit?q=%2F+test", "REQUEST_METHOD": "POST",
                 "CONTENT_LENGTH": "7", "CONTENT_TYPE": "text/plain",
                 "HTTP_X_REQUEST_ID": "a" * 32, "HTTP_X_FORWARDED_FOR": "100.64.0.7",
-                "HTTP_COOKIE": "test=value", "HTTP_CONNECTION": "X-Remove",
+                "HTTP_COOKIE": ("session_token=legacy; web_session_token=web; web_csrf_session=nonce; "
+                                "honeypot_session_token=honey; unknown=other"), "HTTP_CONNECTION": "X-Remove",
                 "HTTP_X_REMOVE": "secret", "HTTP_FORWARDED": "spoofed",
                 "wsgi.input": io.BytesIO(b"payload")}
 
@@ -44,14 +47,14 @@ class GatewayTest(unittest.TestCase):
         try:
             with patch.object(gateway.http.client, "HTTPConnection",
                               side_effect=lambda *a, **kw: REAL_CONNECTION("127.0.0.1", server.server_port, timeout=2)):
-                status, headers, body = gateway.proxy(self.environ())
+                status, headers, body = gateway.proxy(self.environ(), target="web")
             self.assertEqual((status, body), (201, b"created"))
             self.assertEqual([v for k, v in headers if k.lower() == "set-cookie"],
-                             ["a=1; HttpOnly", "b=2; HttpOnly"])
+                             ["web_session_token=; Max-Age=0; Path=/; HttpOnly", "web_csrf_session=fixture; Path=/; HttpOnly"])
             self.assertFalse(any(k.lower() in {"connection", "x-private"} for k, _ in headers))
             self.assertEqual(seen["path"], "/submit?q=%2F+test")
             self.assertEqual(seen["body"], b"payload")
-            self.assertEqual(seen["headers"]["Cookie"], "test=value")
+            self.assertEqual(seen["headers"]["Cookie"], "session_token=web; csrf_session=nonce")
             self.assertEqual(seen["headers"]["X-Request-ID"], "a" * 32)
             self.assertNotIn("X-Remove", seen["headers"])
             self.assertNotIn("Forwarded", seen["headers"])
@@ -60,7 +63,11 @@ class GatewayTest(unittest.TestCase):
             env["wsgi.input_terminated"] = True
             with patch.object(gateway.http.client, "HTTPConnection",
                               side_effect=lambda *a, **kw: REAL_CONNECTION("127.0.0.1", server.server_port, timeout=2)):
-                self.assertEqual(gateway.proxy(env)[0], 201)
+                status, headers, _ = gateway.proxy(env, target="honeypot")
+            self.assertEqual(status, 201)
+            self.assertEqual(seen["headers"]["Cookie"], "session_token=honey")
+            self.assertEqual([v for k, v in headers if k.lower() == "set-cookie"],
+                             ["honeypot_session_token=; Max-Age=0; Path=/; HttpOnly"])
             self.assertEqual(seen["body"], b"payload")
         finally:
             server.shutdown()
@@ -77,6 +84,20 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(gateway.proxy(env)[0], 400)
         with patch.object(gateway.http.client.HTTPConnection, "endheaders", side_effect=OSError):
             self.assertEqual(gateway.proxy(self.environ())[0], 502)
+
+    def test_unreadable_diversions_stop_forwarding(self):
+        for mode in ("block", "monitor", "off"):
+            with self.subTest(mode=mode), patch.object(gateway, "WAF_MODE", mode), patch.object(gateway, "TARGET", "web"), \
+                    patch.object(gateway.events, "is_diverted", side_effect=sqlite3.OperationalError), \
+                    patch.object(gateway, "proxy") as proxy:
+                env = self.environ()
+                env.update(REQUEST_METHOD="GET", PATH_INFO="/", RAW_URI="/", CONTENT_LENGTH="0")
+                responses = []
+                gateway.app(env, lambda status, headers: responses.append((status, dict(headers))))
+                status, headers = responses[0]
+                self.assertEqual(status, "503 Service Unavailable")
+                self.assertEqual(headers["X-Request-ID"], env["HTTP_X_REQUEST_ID"])
+                proxy.assert_not_called()
 
     def test_untrusted_source(self):
         env = self.environ()
